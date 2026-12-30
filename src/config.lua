@@ -1,5 +1,5 @@
 --[[
-    Blox Fruits Server Finder - User Configuration (v2.4 Patched)
+    Blox Fruits Server Finder - User Configuration (v2.6 Hybrid Fast-Hop Patch)
     Edit directly or toggle in real-time via the UI.
     Settings are persisted inside executor workspace folder:
       DeltaBloxFruits/DeltaBlox_Config.json
@@ -8,6 +8,9 @@
 ]]
 
 local Config = {
+    -- Internal Config Schema Version (triggers one-time v2.6 hybrid/fast-hop upgrade from < 26)
+    ConfigVersion = 26,
+
     -- Discord Webhook Settings
     WebhookURL = "",
     WebhookEnabled = false,
@@ -37,17 +40,35 @@ local Config = {
     UseRemoteCheck = false,
     RemoteTimeoutSeconds = 3,   -- Prevent hanging InvokeServer from freezing scan/AutoHop (1..10s)
 
-    -- Server Hopper Settings (v2.4 Error 773 Fix)
+    -- Server Hopper Settings (v2.5 Anti-429 + Random Matchmaking Fallback)
     AutoHop = false,
-    HopDelay = 8,               -- Seconds to wait before hopping (supports fractional/0)
-    MaxServerPlayers = 10,      -- Leaves buffer slots on 12-player servers (capped at maxPlayers - 1)
-    MinServerPlayers = 4,       -- Skips low/closing servers more likely to throw Error 773
-    ServerSortOrder = "Desc",   -- "Desc" (active public servers first) or "Asc" (low-pop first)
-    ExcludeFullGames = true,    -- Sends excludeFullGames=true to Roblox Games v1 API
-    HopMaxPages = 7,            -- Games v1 pagination cap (~700 servers at limit=100)
-    ServerPoolTTLSeconds = 30,  -- Shorter TTL keeps server list fresh to reduce stale 773 errors
-    HopCacheTTLSeconds = 1800,  -- Expire visited JobId cache entries after 30 minutes
-    RestrictedTTLSeconds = 600, -- Blacklist JobIds returning Error 773 / Unauthorized for 10 min
+    HopDelay = 12,               -- Seconds to wait before hopping (supports fractional/0)
+    MaxServerPlayers = 11,       -- Capped at maxPlayers - 1 so full servers are still excluded
+    MinServerPlayers = 2,        -- Avoids empty page spam while skipping 0-player servers
+    ServerSortOrder = "Asc",     -- "Asc" (open servers on page 1) or "Desc" (high-pop first)
+    ExcludeFullGames = true,     -- Sends excludeFullGames=true to Roblox Games v1 API
+    HopMaxPages = 2,             -- Max API pages per refresh (prevents HTTP 429 burst)
+    ServerPoolTTLSeconds = 180,  -- Reuse cached servers across hops for 3 min (1 API call -> up to 60 hops)
+    HopCacheTTLSeconds = 1800,   -- Expire visited JobId cache entries after 30 minutes
+    RestrictedTTLSeconds = 600,  -- Blacklist JobIds returning Error 773 / Unauthorized for 10 min
+    FallbackRandomTeleport = true, -- If API returns HTTP 429/error, hop via TeleportService:Teleport()
+    DirectRandomHop = false,     -- true = always skip games.roblox.com API and use Roblox matchmaking
+
+    -- Hybrid Hopper & Fast Empty-Server Hop (v2.6)
+    UseHybridHop = true,         -- true = try __ServerBrowser first, then Games v1 API, then random matchmaking
+    PreferServerBrowser = true,  -- Primary source: ReplicatedStorage.__ServerBrowser (0 HTTP requests)
+    BrowserMaxPagesPerFetch = 6, -- Pages to inspect per refresh from __ServerBrowser
+    BrowserTotalPages = 100,     -- Rolling page range for __ServerBrowser (1..100)
+    BrowserCooldownSeconds = 180,-- Disable __ServerBrowser temporarily if missing/erroring
+    FastScanDelay = 1.0,         -- Short settle delay after join before first scan
+    EmptyServerHopDelay = 0.15,  -- Fast hop delay when server has no target / all fruits skipped
+
+    -- Auto-Store & Full Storage Handling (v2.6)
+    AutoStoreFruit = true,       -- Try CommF_ StoreFruit after AutoTeleport picks up a fruit tool
+    MaxStoreRetries = 2,         -- Max StoreFruit retry attempts before treating storage as full
+    StoreRetryDelay = 0.3,       -- Seconds between StoreFruit attempts
+    SkipFullFruit = true,        -- Skip full fruits (never drop) and continue/hop immediately
+    FullStorageAction = "Hop",   -- "Hop" (skip & continue hopping) or "Stop" (halt AutoHop)
 
     -- Alert / Behavior Settings
     AutoStayOnFind = true,
