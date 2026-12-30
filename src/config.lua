@@ -5,12 +5,12 @@
 
 local Config = {
     -- Discord Webhook Settings
-    -- ضع رابط الويب هوك الخاص بديسكورد هنا بين علامتي التنصيص (اختياري)
+    -- Paste your Discord Webhook URL between the quotation marks (optional).
     WebhookURL = "",
     WebhookEnabled = false,
 
     -- Fruit Scan Filter
-    -- خيارات: "RareOnly" (فواكه أسطورية وميثيكال فقط), "All" (كل الفواكه), "MythicalOnly"
+    -- Options: "RareOnly" (Mythical and Legendary fruits only), "All" (all fruits), "MythicalOnly".
     FruitFilter = "RareOnly",
     MinFruitRarity = 4, -- 4 = Legendary & Mythical (Kitsune, Dragon, Leopard, Dough, Portal, Buddha, etc.)
     NotifyAllFruits = false,
@@ -27,15 +27,15 @@ local Config = {
 
     -- Server Hopper Settings
     AutoHop = false,
-    HopDelay = 5,             -- الثواني المقضية لفحص السيرفر قبل الانتقال للسيرفر التالي
-    MaxServerPlayers = 11,     -- تجنب السيرفرات الممتلئة (الحد الأقصى عادة 12)
-    MinServerPlayers = 1,      -- تجنب السيرفرات الفارغة تماماً إن رغبت
+    HopDelay = 5,             -- Seconds to scan the server before moving to the next one.
+    MaxServerPlayers = 11,     -- Avoid nearly full servers (the usual maximum is 12 players).
+    MinServerPlayers = 1,      -- Optionally avoid completely empty servers.
 
     -- Behavior on Finding Rare Target (Switchable Mode)
-    AutoStayOnFind = true,    -- إيقاف التنقل والبقاء في السيرفر عند العثور على شيء نادر
-    AutoTeleport = false,     -- الانتقال التلقائي لمكان الفاكهة/البوس مباشرة
-    SoundAlert = true,        -- تشغيل رنة تنبيه عند إيجاد شيء نادر
-    NotifyInGame = true,      -- إظهار إشعار داخل اللعبة
+    AutoStayOnFind = true,    -- Stop hopping and stay in the server when a rare target is found.
+    AutoTeleport = false,     -- Automatically teleport directly to the fruit or boss location.
+    SoundAlert = true,        -- Play an alert sound when a rare target is found.
+    NotifyInGame = true,      -- Show in-game notifications.
 
     -- Internal Cache
     VisitedJobIds = {},
