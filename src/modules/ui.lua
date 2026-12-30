@@ -1,6 +1,6 @@
 --[[
-    Blox Fruits UI Module - Redz Hub Style (Delta Mobile v2.3 Patched)
-    - Persists Config to DeltaBlox_Config.json + Server Sort (Asc/Desc) & Reset Config buttons
+    Blox Fruits UI Module - Redz Hub Style (Delta Mobile v2.4 Patched)
+    - Folder-isolated Config (DeltaBloxFruits/DeltaBlox_Config.json) + Inspect Remotes button
     - gethui() -> CoreGui -> PlayerGui safe parenting chain
     - 3-state Fruit Filter cycler (RareOnly -> MythicalOnly -> All) synced with NotifyAllFruits
     - Non-blocking Scan Now with debounce & live-instance position TP resolution
@@ -278,7 +278,7 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
     Title.Position = UDim2.new(0, 24, 0, 0)
     Title.BackgroundTransparency = 1
     Title.Font = Enum.Font.GothamBold
-    Title.Text = "REDZ STYLE • BLOX FRUITS FINDER v2.3"
+    Title.Text = "REDZ STYLE • BLOX FRUITS FINDER v2.4"
     Title.TextColor3 = C_TEXT
     Title.TextSize = 12
     Title.TextTruncate = Enum.TextTruncate.AtEnd
@@ -677,7 +677,7 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
         saveConfig()
     end)
 
-    local _, setRemoteToggleUI = createToggle(tabFilters, "📡 Read-Only Elite Progress Remote", Config.UseRemoteCheck, function(val)
+    local _, setRemoteToggleUI = createToggle(tabFilters, "📡 Read-Only Elite Progress (Sea 3)", Config.UseRemoteCheck, function(val)
         Config.UseRemoteCheck = val
         saveConfig()
     end)
@@ -685,6 +685,28 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
     local _, setSoundToggleUI = createToggle(tabFilters, "🔔 Sound Alert on Detection", Config.SoundAlert, function(val)
         Config.SoundAlert = val
         saveConfig()
+    end)
+
+    createButton(tabFilters, "🔍 Inspect Remotes (Read-Only)", Color3.fromRGB(48, 60, 82), function()
+        if not (Detector and Detector.InspectRemotes) then
+            Utils.Notify("Remote Inspector", "Inspector module unavailable.", 3)
+            return
+        end
+        local info, report = Detector.InspectRemotes(Utils)
+        if report then
+            print(report)
+            local copied = Utils.SetClipboard and Utils.SetClipboard(report) or false
+            local commTxt = (info and info.CommFFound) and "Found" or "Missing"
+            local rCount = (info and info.RemotesCount) or 0
+            local nCount = (info and info.NetCount) or 0
+            Utils.Notify(
+                "Remote Report (Read-Only)",
+                string.format("CommF_: %s | Remotes: %d | Net: %d%s", commTxt, rCount, nCount, copied and " (Copied)" or " (Check Console)"),
+                5
+            )
+        else
+            Utils.Notify("Remote Inspector", tostring(info or "Failed"), 3)
+        end
     end)
 
     -- ==========================================
@@ -803,7 +825,7 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
         filterBtn.Text = filterLabels[currentMode]
         filterBtn.BackgroundColor3 = filterColors[currentMode]
         sortBtn.Text = sortButtonText()
-        Utils.Notify("Config Reset", "Defaults restored & DeltaBlox_Config.json cleared.", 4)
+        Utils.Notify("Config Reset", "Defaults restored & DeltaBloxFruits/ config cleared.", 4)
     end
 
     -- ==========================================

@@ -1,5 +1,5 @@
 --[[
-    Blox Fruits Detector Module (v2.2 Patched)
+    Blox Fruits Detector Module (v2.4 Patched)
     - Exact-first + gated substring fruit matching (prevents Door/IceCastle/ControlPanel/non-fruit false positives)
     - Inspects fruit attributes (OriginalName/FruitName) & only Tool/Model/BasePart direct children
     - No Vector3.new(0,0,0) void fallback on fruits/bosses
@@ -7,7 +7,8 @@
     - Mirage Island & Kitsune Island across _WorldOrigin.Locations, Workspace.Map, and Workspace (returns Instance + Distance)
     - Full Moon BoolValue .Value == true fix + verified ID 9709149431
     - Strict Sea 2 "Legendary Sword Dealer" check (never matches ordinary sword dealers)
-    - Optional read-only CommF_ ("EliteHunter", "Progress") cached once per server JobId
+    - Hardened read-only CommF_ ("EliteHunter", "Progress") with Sea 3 guard, timeout,
+      negative caching per JobId, safe table formatting, and read-only Remote Inspector
 ]]
 
 local Workspace = game:GetService("Workspace")
@@ -18,8 +19,51 @@ local Detector = {}
 
 local remoteCache = {
     JobId = nil,
+    Attempted = false,
     EliteProgress = nil,
+    Status = "idle",
+    CheckedAt = 0,
 }
+local remoteCallSeq = 0
+
+local function formatRemoteValue(val, Utils)
+    local t = type(val)
+    if t == "string" then
+        local trimmed = (Utils and Utils.Trim and Utils.Trim(val)) or val
+        return trimmed ~= "" and trimmed or nil
+    elseif t == "number" or t == "boolean" then
+        return tostring(val)
+    elseif t == "table" then
+        local encoded = Utils and Utils.JsonEncode and Utils.JsonEncode(val) or nil
+        if type(encoded) == "string" and encoded ~= "{}" then
+            if #encoded > 120 then
+                return string.sub(encoded, 1, 117) .. "..."
+            end
+            return encoded
+        end
+        local parts = {}
+        local count = 0
+        for k, v in pairs(val) do
+            count = count + 1
+            if count > 6 then
+                parts[#parts + 1] = "..."
+                break
+            end
+            parts[#parts + 1] = tostring(k) .. "=" .. tostring(v)
+        end
+        return (#parts > 0) and ("{" .. table.concat(parts, ", ") .. "}") or "empty table"
+    end
+    return tostring(val)
+end
+
+function Detector.ResetRemoteCache()
+    remoteCallSeq = remoteCallSeq + 1
+    remoteCache.JobId = nil
+    remoteCache.Attempted = false
+    remoteCache.EliteProgress = nil
+    remoteCache.Status = "idle"
+    remoteCache.CheckedAt = 0
+end
 
 local cachedFruitIndex = nil
 local cachedFruitsRef = nil
@@ -485,7 +529,7 @@ function Detector.ScanLegendarySwordDealer(Utils)
         local function checkFolder(folder)
             if not folder then return false end
             for _, npc in ipairs(folder:GetChildren()) do
-                if not Players:GetPlayerFromCharacter(npc) then
+                if npc:IsA("Model") and not Players:GetPlayerFromCharacter(npc) then
                     local lower = npc.Name:lower()
                     if npc.Name == "Legendary Sword Dealer"
                         or lower:find("legendary sword dealer", 1, true) then
@@ -511,31 +555,129 @@ function Detector.ScanLegendarySwordDealer(Utils)
     return result
 end
 
--- 6. Optional read-only CommF_ check (strictly EliteHunter Progress; never buys swords)
-function Detector.GetEliteProgressSafe(Config, Utils)
+-- 6. Optional read-only CommF_ check (strictly EliteHunter Progress in Sea 3; never buys swords)
+--    Hardened: Sea 3 check, timeout guard, negative cache per JobId, safe formatting.
+function Detector.GetEliteProgressSafe(Config, Utils, forceRefresh)
     if not (Config and Config.UseRemoteCheck) then
         return nil
     end
 
-    if remoteCache.JobId == game.JobId and remoteCache.EliteProgress ~= nil then
+    local currentJobId = tostring(game.JobId or "")
+    if remoteCache.JobId ~= currentJobId then
+        remoteCallSeq = remoteCallSeq + 1
+        remoteCache.JobId = currentJobId
+        remoteCache.Attempted = false
+        remoteCache.EliteProgress = nil
+        remoteCache.Status = "idle"
+        remoteCache.CheckedAt = 0
+    end
+
+    if remoteCache.Attempted and not forceRefresh then
         return remoteCache.EliteProgress
+    end
+
+    local currentSea = getSeaFallback(Utils)
+    if currentSea ~= 3 then
+        remoteCache.Attempted = true
+        remoteCache.EliteProgress = nil
+        remoteCache.Status = "sea_not_3"
+        remoteCache.CheckedAt = os.time()
+        return nil
     end
 
     local comm = Utils and Utils.GetCommF and Utils.GetCommF() or nil
     if not comm then
+        remoteCache.Attempted = true
+        remoteCache.EliteProgress = nil
+        remoteCache.Status = "commf_missing"
+        remoteCache.CheckedAt = os.time()
         return nil
     end
 
-    local ok, res = pcall(function()
-        return comm:InvokeServer("EliteHunter", "Progress")
+    local timeout = math.max(1, math.min(10, tonumber(Config.RemoteTimeoutSeconds) or 3))
+    local myCallSeq = remoteCallSeq + 1
+    remoteCallSeq = myCallSeq
+    remoteCache.Attempted = true
+    remoteCache.CheckedAt = os.time()
+
+    local done = false
+    local callOk = false
+    local callRes = nil
+
+    task.spawn(function()
+        local ok, res = pcall(function()
+            return comm:InvokeServer("EliteHunter", "Progress")
+        end)
+        callOk = ok
+        callRes = res
+        done = true
     end)
 
-    if ok and res ~= nil then
-        remoteCache.JobId = game.JobId
-        remoteCache.EliteProgress = tostring(res)
+    local deadline = os.clock() + timeout
+    while (not done) and os.clock() < deadline do
+        task.wait(0.1)
+    end
+
+    if myCallSeq ~= remoteCallSeq or tostring(game.JobId or "") ~= currentJobId then
+        return nil
+    end
+
+    if not done then
+        remoteCache.EliteProgress = nil
+        remoteCache.Status = "timeout"
+        warn("[DeltaDetector] CommF_ EliteHunter Progress timed out after " .. tostring(timeout) .. "s (cached for this server).")
+        return nil
+    end
+
+    if callOk and callRes ~= nil then
+        local formatted = formatRemoteValue(callRes, Utils)
+        remoteCache.EliteProgress = formatted
+        remoteCache.Status = formatted and "ok" or "empty"
         return remoteCache.EliteProgress
     end
+
+    remoteCache.EliteProgress = nil
+    remoteCache.Status = callOk and "nil_response" or ("error: " .. tostring(callRes))
     return nil
+end
+
+function Detector.GetRemoteStatus()
+    return {
+        JobId = remoteCache.JobId,
+        Attempted = remoteCache.Attempted,
+        Status = remoteCache.Status,
+        Value = remoteCache.EliteProgress,
+        CheckedAt = remoteCache.CheckedAt,
+    }
+end
+
+-- Read-only remote diagnostic report (NEVER fires/invokes mutating remotes)
+function Detector.InspectRemotes(Utils)
+    if not (Utils and Utils.InspectRemotes) then
+        return nil, "Utils.InspectRemotes unavailable."
+    end
+
+    local info = Utils.InspectRemotes(60)
+    local rState = Detector.GetRemoteStatus()
+    local lines = {
+        "=== DeltaBlox Read-Only Remote Report (v2.4) ===",
+        string.format("PlaceId: %s | Sea: %d | JobId: %s", tostring(info.PlaceId), info.Sea, info.JobId),
+        string.format("CommF_: %s (%s)", info.CommFFound and "FOUND" or "MISSING", tostring(info.CommFClass or "n/a")),
+        string.format("EliteHunter Cache: status=%s | value=%s", tostring(rState.Status), tostring(rState.Value or "nil")),
+        string.format("ReplicatedStorage.Remotes: %s (%d items)", info.RemotesFolderFound and "YES" or "NO", info.RemotesCount),
+    }
+
+    if #info.Remotes > 0 then
+        lines[#lines + 1] = "  " .. table.concat(info.Remotes, ", ") .. (info.RemotesTruncated and " ... (truncated)" or "")
+    end
+
+    lines[#lines + 1] = string.format("ReplicatedStorage.Modules.Net: %s (%d items)", info.NetFolderFound and "YES" or "NO", info.NetCount)
+    if #info.NetRemotes > 0 then
+        lines[#lines + 1] = "  " .. table.concat(info.NetRemotes, ", ") .. (info.NetTruncated and " ... (truncated)" or "")
+    end
+
+    lines[#lines + 1] = "Note: Pure read-only inspection (0 FireServer/InvokeServer calls fired)."
+    return info, table.concat(lines, "\n")
 end
 
 -- Comprehensive scan aggregator
