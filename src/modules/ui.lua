@@ -276,7 +276,7 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier)
 
     CloseBtn.MouseButton1Click:Connect(function()
         MainFrame.Visible = false
-        Utils.Notify("Delta Blox Fruits", "تم إخفاء الواجهة، اضغط على أيقونة 🍎 لإرجاعها.", 3)
+        Utils.Notify("Delta Blox Fruits", "The interface is hidden. Tap the 🍎 icon to show it again.", 3)
     end)
 
     FloatButton.MouseButton1Click:Connect(function()
@@ -303,7 +303,7 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier)
     InfoText.Position = UDim2.new(0, 8, 0, 0)
     InfoText.BackgroundTransparency = 1
     InfoText.Font = Enum.Font.GothamMedium
-    InfoText.Text = string.format("🌊 Sea %d | 👥 اللاعبين: %d/12 | 🆔 السيرفر: %s",
+    InfoText.Text = string.format("🌊 Sea %d | 👥 Players: %d/12 | 🆔 Server: %s",
         currentSeaNum, #Players:GetPlayers(), string.sub(tostring(game.JobId), 1, 10) .. "...")
     InfoText.TextColor3 = C_TEXT_MUTED
     InfoText.TextSize = 11
@@ -363,16 +363,16 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier)
         return page
     end
 
-    local tabHopper = createTab("السيرفر", "🌐", "Hopper")
-    local tabFilters = createTab("الفلاتر", "🔍", "Filters")
-    local tabWebhook = createTab("الويب هوك", "📡", "Webhook")
-    local tabLive = createTab("الفحص الحي", "📋", "Live")
+    local tabHopper = createTab("Server", "🌐", "Hopper")
+    local tabFilters = createTab("Filters", "🔍", "Filters")
+    local tabWebhook = createTab("Webhook", "📡", "Webhook")
+    local tabLive = createTab("Live Scan", "📋", "Live")
 
     local tabList = {
-        { id = "Hopper", label = "🌐 التنقل", page = tabHopper },
-        { id = "Filters", label = "🔍 الفلاتر", page = tabFilters },
-        { id = "Webhook", label = "📡 الويب هوك", page = tabWebhook },
-        { id = "Live", label = "📋 الفحص الحي", page = tabLive },
+        { id = "Hopper", label = "🌐 Hopper", page = tabHopper },
+        { id = "Filters", label = "🔍 Filters", page = tabFilters },
+        { id = "Webhook", label = "📡 Webhook", page = tabWebhook },
+        { id = "Live", label = "📋 Live Scan", page = tabLive },
     }
 
     local function switchTab(activeId)
@@ -486,7 +486,7 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier)
     -- ==========================================
     -- TAB 1: HOPPER & CONTROLS
     -- ==========================================
-    local hopToggleFrame, setHopToggleUI = createToggle(tabHopper, "🚀 تنقل تلقائي بين السيرفرات (Auto Hop)", Config.AutoHop, function(val)
+    local hopToggleFrame, setHopToggleUI = createToggle(tabHopper, "🚀 Automatically Hop Between Servers (Auto Hop)", Config.AutoHop, function(val)
         Config.AutoHop = val
         if val then
             Hop.StartAutoHop(game.PlaceId, Config, Utils, function()
@@ -499,34 +499,34 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier)
         end
     end)
 
-    createToggle(tabHopper, "🛑 إيقاف التنقل عند العثور على نادر (Auto Stay)", Config.AutoStayOnFind, function(val)
+    createToggle(tabHopper, "🛑 Stop Hopping When a Rare Find Is Detected (Auto Stay)", Config.AutoStayOnFind, function(val)
         Config.AutoStayOnFind = val
     end)
 
-    createToggle(tabHopper, "⚡ انتقال فوري لمكان الهدف (Auto Teleport)", Config.AutoTeleport, function(val)
+    createToggle(tabHopper, "⚡ Automatically Teleport to a Target (Auto Teleport)", Config.AutoTeleport, function(val)
         Config.AutoTeleport = val
     end)
 
-    createButton(tabHopper, "⏩ تنقل لسيرفر جديد الآن (Hop Next)", C_ACCENT, function()
+    createButton(tabHopper, "⏩ Hop to the Next Server", C_ACCENT, function()
         Hop.HopOnce(game.PlaceId, Config, Utils)
     end)
 
-    createButton(tabHopper, "📋 نسخ كود الانضمام لهذا السيرفر للحافظة", Color3.fromRGB(40, 45, 60), function()
+    createButton(tabHopper, "📋 Copy This Server's Join Code", Color3.fromRGB(40, 45, 60), function()
         local scriptStr = Utils.GetJoinScript(game.PlaceId, game.JobId)
         Utils.SetClipboard(scriptStr)
-        Utils.Notify("تم النسخ بنجاح!", "تم نسخ كود الدخول للحافظة، يمكنك لصقه بحسابك الأساسي.", 4)
+        Utils.Notify("Copied successfully!", "The join code was copied. You can paste it on your main account.", 4)
     end)
 
-    createButton(tabHopper, "📱 نسخ رابط الجوين للجوال (Mobile Deep Link)", Color3.fromRGB(40, 45, 60), function()
+    createButton(tabHopper, "📱 Copy Mobile Join Link (Mobile Deep Link)", Color3.fromRGB(40, 45, 60), function()
         local linkStr = Utils.GetMobileJoinLink(game.PlaceId, game.JobId)
         Utils.SetClipboard(linkStr)
-        Utils.Notify("تم النسخ!", "تم نسخ رابط التطبيق المباشر للجوال.", 4)
+        Utils.Notify("Copied!", "The mobile deep link was copied.", 4)
     end)
 
     -- ==========================================
     -- TAB 2: DETECTOR FILTERS
     -- ==========================================
-    createToggle(tabFilters, "🍇 فواكه نادرة فقط (Mythical & Legendary)", (Config.FruitFilter == "RareOnly"), function(val)
+    createToggle(tabFilters, "🍇 Rare Fruits Only (Mythical & Legendary)", (Config.FruitFilter == "RareOnly"), function(val)
         if val then
             Config.FruitFilter = "RareOnly"
             Config.MinFruitRarity = 4
@@ -534,31 +534,31 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier)
             Config.FruitFilter = "All"
             Config.MinFruitRarity = 1
         end
-        Utils.Notify("الفلتر", "تم تحديث فلتر الفواكه: " .. Config.FruitFilter, 3)
+        Utils.Notify("Filter", "Fruit filter updated: " .. Config.FruitFilter, 3)
     end)
 
-    createToggle(tabFilters, "👑 فحص البوسات الخاصة والريد (Special Bosses)", Config.DetectRaidBosses, function(val)
+    createToggle(tabFilters, "👑 Detect Special and Raid Bosses", Config.DetectRaidBosses, function(val)
         Config.DetectRaidBosses = val
         Config.DetectBosses = val
     end)
 
-    createToggle(tabFilters, "⚔️ فحص بوسات الإيليت (Urban, Deandre, Diablo)", Config.DetectEliteBosses, function(val)
+    createToggle(tabFilters, "⚔️ Detect Elite Bosses (Urban, Deandre, Diablo)", Config.DetectEliteBosses, function(val)
         Config.DetectEliteBosses = val
     end)
 
-    createToggle(tabFilters, "🏝️ فحص جزيرة الميراج (Mirage Island)", Config.DetectMirageIsland, function(val)
+    createToggle(tabFilters, "🏝️ Detect Mirage Island", Config.DetectMirageIsland, function(val)
         Config.DetectMirageIsland = val
     end)
 
-    createToggle(tabFilters, "🌕 فحص اكتمال القمر (Full Moon 100%)", Config.DetectFullMoon, function(val)
+    createToggle(tabFilters, "🌕 Detect Full Moon (100%)", Config.DetectFullMoon, function(val)
         Config.DetectFullMoon = val
     end)
 
-    createToggle(tabFilters, "🗡️ كشف بائع السيوف الأسطوري (Sea 2 Dealer)", Config.DetectSwordDealer, function(val)
+    createToggle(tabFilters, "🗡️ Detect the Legendary Sword Dealer (Sea 2)", Config.DetectSwordDealer, function(val)
         Config.DetectSwordDealer = val
     end)
 
-    createToggle(tabFilters, "🔔 تشغيل رنة تنبيه صوتية عند الاكتشاف", Config.SoundAlert, function(val)
+    createToggle(tabFilters, "🔔 Play a Sound Alert When Something Is Detected", Config.SoundAlert, function(val)
         Config.SoundAlert = val
     end)
 
@@ -577,7 +577,7 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier)
     webhookBox.Position = UDim2.new(0, 8, 0, 5)
     webhookBox.BackgroundTransparency = 1
     webhookBox.Font = Enum.Font.Gotham
-    webhookBox.PlaceholderText = "الصق رابط الـ Webhook هنا..."
+    webhookBox.PlaceholderText = "Paste your Webhook URL here..."
     webhookBox.PlaceholderColor3 = C_TEXT_MUTED
     webhookBox.Text = Config.WebhookURL or ""
     webhookBox.TextColor3 = C_TEXT
@@ -592,22 +592,22 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier)
         end
     end)
 
-    createToggle(tabWebhook, "📡 تفعيل إرسال التنبيهات للديسكورد", Config.WebhookEnabled, function(val)
+    createToggle(tabWebhook, "📡 Enable Discord Notifications", Config.WebhookEnabled, function(val)
         Config.WebhookEnabled = val
     end)
 
-    createButton(tabWebhook, "🧪 إرسال رسالة تجريبية الآن (Test Webhook)", Color3.fromRGB(46, 117, 89), function()
+    createButton(tabWebhook, "🧪 Send a Test Message (Test Webhook)", Color3.fromRGB(46, 117, 89), function()
         Config.WebhookURL = webhookBox.Text
         if not Config.WebhookURL or #Config.WebhookURL < 10 then
-            Utils.Notify("خطأ", "يرجى كتابة رابط Webhook صحيح أولاً!", 4)
+            Utils.Notify("Error", "Please enter a valid Webhook URL first!", 4)
             return
         end
-        Utils.Notify("جاري الإرسال...", "يتم إرسال رسالة تجريبية للديسكورد...", 3)
+        Utils.Notify("Sending...", "Sending a test message to Discord...", 3)
         local ok, err = Notifier.TestWebhook(Config.WebhookURL, Utils)
         if ok then
-            Utils.Notify("نجاح! 🎉", "تم إرسال التجربة بنجاح، تفقد قناتك بالديسكورد!", 5)
+            Utils.Notify("Success! 🎉", "The test message was sent successfully. Check your Discord channel!", 5)
         else
-            Utils.Notify("فشل الإرسال", "تأكد من صحة الرابط: " .. tostring(err), 5)
+            Utils.Notify("Failed to Send", "Check that the URL is correct: " .. tostring(err), 5)
         end
     end)
 
@@ -623,7 +623,7 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier)
     helpLabel.Position = UDim2.new(0, 8, 0, 5)
     helpLabel.BackgroundTransparency = 1
     helpLabel.Font = Enum.Font.Gotham
-    helpLabel.Text = "💡 كيف تسوي Webhook في دقيقة:\n1. في ديسكورد، اضغط كليك يمين على قناتك واختر Edit Channel.\n2. اضغط Integrations ثم Webhooks ثم New Webhook.\n3. انسخ الرابط والصقه هنا واضغط اختبار."
+    helpLabel.Text = "💡 Create a Webhook in One Minute:\n1. In Discord, right-click your channel and select Edit Channel.\n2. Select Integrations, then Webhooks, then New Webhook.\n3. Copy the URL, paste it here, and click Test."
     helpLabel.TextColor3 = C_TEXT_MUTED
     helpLabel.TextSize = 10
     helpLabel.TextWrapped = true
@@ -633,8 +633,8 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier)
     -- ==========================================
     -- TAB 4: LIVE SCAN & RESULTS LOG
     -- ==========================================
-    local scanNowBtn = createButton(tabLive, "🔄 فحص السيرفر الحالي الآن", C_ACCENT, function()
-        Utils.Notify("جاري الفحص...", "يتم فحص محتويات السيرفر الآن...", 2)
+    local scanNowBtn = createButton(tabLive, "🔄 Scan the Current Server Now", C_ACCENT, function()
+        Utils.Notify("Scanning...", "Scanning the current server...", 2)
         local res = Detector.ScanAll(Config, Constants)
         UI.HandleScanResults(res, Config, Constants, Utils, Notifier)
         UI.RenderLiveResults(tabLive, res, Config, Constants, Utils)
@@ -719,7 +719,7 @@ function UI.RenderLiveResults(tabLive, scanResult, Config, Constants, Utils)
         title.Position = UDim2.new(0, 8, 0, 4)
         title.BackgroundTransparency = 1
         title.Font = Enum.Font.GothamBold
-        title.Text = "🍇 " .. fruit.Name .. " (" .. fruit.Arabic .. ")"
+        title.Text = "🍇 " .. fruit.Name .. " (" .. fruit.English .. ")"
         title.TextColor3 = C_TEXT
         title.TextSize = 11
         title.TextXAlignment = Enum.TextXAlignment.Left
@@ -730,7 +730,7 @@ function UI.RenderLiveResults(tabLive, scanResult, Config, Constants, Utils)
         desc.Position = UDim2.new(0, 8, 0, 26)
         desc.BackgroundTransparency = 1
         desc.Font = Enum.Font.Gotham
-        desc.Text = "الندرة: " .. fruit.RarityName .. " | المسافة: " .. tostring(fruit.Distance) .. "م"
+        desc.Text = "Rarity: " .. fruit.RarityName .. " | Distance: " .. tostring(fruit.Distance) .. "m"
         desc.TextColor3 = C_TEXT_MUTED
         desc.TextSize = 10
         desc.TextXAlignment = Enum.TextXAlignment.Left
@@ -742,7 +742,7 @@ function UI.RenderLiveResults(tabLive, scanResult, Config, Constants, Utils)
         tpBtn.BackgroundColor3 = C_ACCENT
         tpBtn.BorderSizePixel = 0
         tpBtn.Font = Enum.Font.GothamMedium
-        tpBtn.Text = "انتقال لها ⚡"
+        tpBtn.Text = "Teleport to Fruit ⚡"
         tpBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
         tpBtn.TextSize = 10
         tpBtn.Parent = itemFrame
@@ -754,7 +754,7 @@ function UI.RenderLiveResults(tabLive, scanResult, Config, Constants, Utils)
                 local hrp = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
                 if hrp and fruit.Position then
                     hrp.CFrame = CFrame.new(fruit.Position + Vector3.new(0, 3, 0))
-                    Utils.Notify("انتقال", "تم الانتقال إلى الفاكهة بنجاح!", 3)
+                    Utils.Notify("Teleport", "Successfully teleported to the fruit!", 3)
                 end
             end)
         end)
@@ -775,7 +775,7 @@ function UI.RenderLiveResults(tabLive, scanResult, Config, Constants, Utils)
         title.Position = UDim2.new(0, 8, 0, 4)
         title.BackgroundTransparency = 1
         title.Font = Enum.Font.GothamBold
-        title.Text = "👑 " .. boss.Name .. " (" .. boss.Arabic .. ")"
+        title.Text = "👑 " .. boss.Name .. " (" .. boss.English .. ")"
         title.TextColor3 = C_TEXT
         title.TextSize = 11
         title.TextXAlignment = Enum.TextXAlignment.Left
@@ -786,7 +786,7 @@ function UI.RenderLiveResults(tabLive, scanResult, Config, Constants, Utils)
         desc.Position = UDim2.new(0, 8, 0, 26)
         desc.BackgroundTransparency = 1
         desc.Font = Enum.Font.Gotham
-        desc.Text = "النوع: " .. boss.Type .. " | الصحة: " .. tostring(boss.HealthPercent) .. "%"
+        desc.Text = "Type: " .. boss.Type .. " | Health: " .. tostring(boss.HealthPercent) .. "%"
         desc.TextColor3 = C_TEXT_MUTED
         desc.TextSize = 10
         desc.TextXAlignment = Enum.TextXAlignment.Left
@@ -798,7 +798,7 @@ function UI.RenderLiveResults(tabLive, scanResult, Config, Constants, Utils)
         tpBtn.BackgroundColor3 = Color3.fromRGB(155, 89, 182)
         tpBtn.BorderSizePixel = 0
         tpBtn.Font = Enum.Font.GothamMedium
-        tpBtn.Text = "انتقال للبوس ⚔️"
+        tpBtn.Text = "Teleport to Boss ⚔️"
         tpBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
         tpBtn.TextSize = 10
         tpBtn.Parent = itemFrame
@@ -810,7 +810,7 @@ function UI.RenderLiveResults(tabLive, scanResult, Config, Constants, Utils)
                 local hrp = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
                 if hrp and boss.Position then
                     hrp.CFrame = CFrame.new(boss.Position + Vector3.new(0, 10, 0))
-                    Utils.Notify("انتقال", "تم الانتقال إلى موقع البوس!", 3)
+                    Utils.Notify("Teleport", "Successfully teleported to the boss!", 3)
                 end
             end)
         end)
@@ -831,7 +831,7 @@ function UI.RenderLiveResults(tabLive, scanResult, Config, Constants, Utils)
         title.Position = UDim2.new(0, 10, 0, 0)
         title.BackgroundTransparency = 1
         title.Font = Enum.Font.GothamBold
-        title.Text = "🏝️ جزيرة الميراج نشطة في السيرفر الحالي!"
+        title.Text = "🏝️ Mirage Island is active in the current server!"
         title.TextColor3 = Color3.fromRGB(0, 255, 240)
         title.TextSize = 11
         title.TextXAlignment = Enum.TextXAlignment.Left
@@ -853,7 +853,7 @@ function UI.RenderLiveResults(tabLive, scanResult, Config, Constants, Utils)
         title.Position = UDim2.new(0, 10, 0, 0)
         title.BackgroundTransparency = 1
         title.Font = Enum.Font.GothamBold
-        title.Text = "🌕 اكتمال القمر نشط (Full Moon 100%)!"
+        title.Text = "🌕 Full Moon is active (100%)!"
         title.TextColor3 = Color3.fromRGB(255, 215, 0)
         title.TextSize = 11
         title.TextXAlignment = Enum.TextXAlignment.Left
@@ -874,7 +874,7 @@ function UI.RenderLiveResults(tabLive, scanResult, Config, Constants, Utils)
         emptyLabel.Position = UDim2.new(0, 10, 0, 0)
         emptyLabel.BackgroundTransparency = 1
         emptyLabel.Font = Enum.Font.Gotham
-        emptyLabel.Text = "لم يتم رصد عناصر مطابقة للفلتر في هذا السيرفر.\n(إذا كان التنقل التلقائي مفعلاً فسيتم الانتقال قريباً)"
+        emptyLabel.Text = "No items matching the filter were detected in this server.\n(If Auto Hop is enabled, the script will move to another server soon.)"
         emptyLabel.TextColor3 = C_TEXT_MUTED
         emptyLabel.TextSize = 11
         emptyLabel.TextWrapped = true

@@ -38,17 +38,17 @@ function Notifier.TestWebhook(webhookUrl, Utils)
         avatar_url = "https://raw.githubusercontent.com/slam27893-del/Script/main/assets/icon.png",
         embeds = {
             {
-                title = "✅ تجربة اتصال الويب هوك بنجاح!",
-                description = "تم ربط سكربت Delta بنجاح مع سيرفر الديسكورد الخاص بك.\nأنت الآن جاهز لاستقبال تنبيهات الفواكه والبوسات والميراج فوراً!",
+                title = "✅ Webhook Connection Test Successful!",
+                description = "Delta has been successfully connected to your Discord server.\nYou are now ready to receive fruit, boss, and Mirage alerts!",
                 color = 0x2ECC71, -- Emerald Green
                 fields = {
                     {
-                        name = "🎮 المكان الحالي",
+                        name = "🎮 Current Location",
                         value = string.format("Place ID: `%s`", tostring(game.PlaceId)),
                         inline = true,
                     },
                     {
-                        name = "🆔 Job ID السيرفر",
+                        name = "🆔 Server Job ID",
                         value = string.format("`%s`", tostring(game.JobId)),
                         inline = true,
                     },
@@ -74,7 +74,7 @@ function Notifier.NotifyFruit(fruit, Config, Constants, Utils)
 
     -- 1. In-game notifications
     if Config.NotifyInGame then
-        Utils.Notify("🍎 فاكهة مرسبنة: " .. fruit.Name, "الندرة: " .. fruit.RarityName .. " (" .. fruit.Arabic .. ")", 7)
+        Utils.Notify("🍎 Spawned Fruit: " .. fruit.Name, "Rarity: " .. fruit.RarityName .. " (" .. fruit.English .. ")", 7)
     end
     if Config.SoundAlert then
         Utils.PlayAlertSound()
@@ -84,21 +84,21 @@ function Notifier.NotifyFruit(fruit, Config, Constants, Utils)
     if Config.WebhookEnabled and Config.WebhookURL and Config.WebhookURL ~= "" then
         local payload = {
             username = "Delta Fruit Finder",
-            content = "@everyone 🚨 **تم العثور على فاكهة نادرة في السيرفر!**",
+            content = "@everyone 🚨 **A rare fruit has been found in this server!**",
             embeds = {
                 {
-                    title = string.format("🍇 فاكهة: %s (%s)", fruit.Name, fruit.Arabic),
-                    description = string.format("**الندرة:** `%s` (مستوى %d/5)\n**السعر:** $%s Beli\n**المسافة الحالية:** %d متر",
+                    title = string.format("🍇 Fruit: %s (%s)", fruit.Name, fruit.English),
+                    description = string.format("**Rarity:** `%s` (Level %d/5)\n**Price:** $%s Beli\n**Current Distance:** %d m",
                         fruit.RarityName, fruit.Rarity, tostring(fruit.Price), fruit.Distance or 0),
                     color = color,
                     fields = {
                         {
-                            name = "🌊 البحر (Sea)",
+                            name = "🌊 Sea",
                             value = seaName,
                             inline = true,
                         },
                         {
-                            name = "👥 عدد اللاعبين بالسيرفر",
+                            name = "👥 Players in Server",
                             value = string.format("%d / 12", playerCount),
                             inline = true,
                         },
@@ -108,7 +108,7 @@ function Notifier.NotifyFruit(fruit, Config, Constants, Utils)
                             inline = false,
                         },
                         {
-                            name = "⚡ كود الدخول المباشر (انسخه ونفذه بحسابك الأساسي):",
+                            name = "⚡ Direct Join Code (copy and run it on your main account):",
                             value = string.format("```lua\n%s\n```", joinScript),
                             inline = false,
                         },
@@ -137,7 +137,7 @@ function Notifier.NotifyBoss(boss, Config, Constants, Utils)
 
     -- In-game notification
     if Config.NotifyInGame then
-        Utils.Notify("👑 رصد بوس: " .. boss.Name, "النوع: " .. boss.Type .. " | صحته: " .. tostring(boss.HealthPercent) .. "%", 6)
+        Utils.Notify("👑 Boss Detected: " .. boss.Name, "Type: " .. boss.Type .. " | Health: " .. tostring(boss.HealthPercent) .. "%", 6)
     end
     if Config.SoundAlert then
         Utils.PlayAlertSound()
@@ -147,21 +147,21 @@ function Notifier.NotifyBoss(boss, Config, Constants, Utils)
     if Config.WebhookEnabled and Config.WebhookURL and Config.WebhookURL ~= "" then
         local payload = {
             username = "Delta Boss Finder",
-            content = "⚔️ **تم رصد بوس نشط في السيرفر!**",
+            content = "⚔️ **An active boss has been detected in this server!**",
             embeds = {
                 {
-                    title = string.format("👑 البوس: %s (%s)", boss.Name, boss.Arabic or boss.Name),
-                    description = string.format("**النوع:** `%s`\n**الصحة:** %d / %d (%d%%)\n**المسافة:** %d متر",
+                    title = string.format("👑 Boss: %s (%s)", boss.Name, boss.English or boss.Name),
+                    description = string.format("**Type:** `%s`\n**Health:** %d / %d (%d%%)\n**Distance:** %d m",
                         boss.Type, boss.Health, boss.MaxHealth, boss.HealthPercent, boss.Distance or 0),
                     color = color,
                     fields = {
                         {
-                            name = "🌊 البحر (Sea)",
+                            name = "🌊 Sea",
                             value = seaName,
                             inline = true,
                         },
                         {
-                            name = "👥 عدد اللاعبين بالسيرفر",
+                            name = "👥 Players in Server",
                             value = string.format("%d / 12", playerCount),
                             inline = true,
                         },
@@ -171,7 +171,7 @@ function Notifier.NotifyBoss(boss, Config, Constants, Utils)
                             inline = false,
                         },
                         {
-                            name = "⚡ كود الدخول للحساب الأساسي:",
+                            name = "⚡ Main Account Join Code:",
                             value = string.format("```lua\n%s\n```", joinScript),
                             inline = false,
                         },
@@ -197,7 +197,7 @@ function Notifier.NotifyMirage(mirageData, Config, Constants, Utils)
     local joinScript = Utils.GetJoinScript(placeId, game.JobId)
 
     if Config.NotifyInGame then
-        Utils.Notify("🏝️ جزيرة الميراج!", "تم العثور على جزيرة الميراج بالسيرفر الحالي!", 10)
+        Utils.Notify("🏝️ Mirage Island!", "Mirage Island has been found in the current server!", 10)
     end
     if Config.SoundAlert then
         Utils.PlayAlertSound()
@@ -206,15 +206,15 @@ function Notifier.NotifyMirage(mirageData, Config, Constants, Utils)
     if Config.WebhookEnabled and Config.WebhookURL and Config.WebhookURL ~= "" then
         local payload = {
             username = "Delta Event Finder",
-            content = "@everyone 🏝️ **حدث نادر: ظهرت جزيرة الميراج (Mirage Island)!**",
+            content = "@everyone 🏝️ **Rare Event: Mirage Island has appeared!**",
             embeds = {
                 {
-                    title = "🏝️ جزيرة الميراج (Mirage Island) نشطة الآن!",
-                    description = "الجزيرة موجودة حالياً في الخريطة، استعد لتفعيل Race V4 أو التروس (Gears) فوراً!",
+                    title = "🏝️ Mirage Island is now active!",
+                    description = "The island is currently on the map. Get ready to activate Race V4 or obtain the Gears!",
                     color = Constants.SpecialColors.Mirage,
                     fields = {
                         {
-                            name = "🌊 البحر",
+                            name = "🌊 Sea",
                             value = seaName,
                             inline = true,
                         },
@@ -224,7 +224,7 @@ function Notifier.NotifyMirage(mirageData, Config, Constants, Utils)
                             inline = false,
                         },
                         {
-                            name = "⚡ كود الدخول للحساب الأساسي:",
+                            name = "⚡ Main Account Join Code:",
                             value = string.format("```lua\n%s\n```", joinScript),
                             inline = false,
                         },
@@ -250,7 +250,7 @@ function Notifier.NotifyFullMoon(moonData, Config, Constants, Utils)
     local joinScript = Utils.GetJoinScript(placeId, game.JobId)
 
     if Config.NotifyInGame then
-        Utils.Notify("🌕 قمر كامل (Full Moon)!", "القمر مكتمل 100% في السيرفر الحالي!", 10)
+        Utils.Notify("🌕 Full Moon!", "The moon is at 100% in the current server!", 10)
     end
     if Config.SoundAlert then
         Utils.PlayAlertSound()
@@ -259,15 +259,15 @@ function Notifier.NotifyFullMoon(moonData, Config, Constants, Utils)
     if Config.WebhookEnabled and Config.WebhookURL and Config.WebhookURL ~= "" then
         local payload = {
             username = "Delta Event Finder",
-            content = "🌕 **اكتمال القمر (Full Moon 100%) في السيرفر!**",
+            content = "🌕 **Full Moon (100%) in this server!**",
             embeds = {
                 {
-                    title = "🌕 اكتمال القمر (Full Moon Active)",
-                    description = "السيرفر يمر بذروة اكتمال القمر حالياً (جاهز لتجارب Race V4 وسحب المقبض)!",
+                    title = "🌕 Full Moon (Active)",
+                    description = "This server is at peak Full Moon (ready for Race V4 trials and the lever)!",
                     color = Constants.SpecialColors.FullMoon,
                     fields = {
                         {
-                            name = "🌊 البحر",
+                            name = "🌊 Sea",
                             value = seaName,
                             inline = true,
                         },
@@ -277,7 +277,7 @@ function Notifier.NotifyFullMoon(moonData, Config, Constants, Utils)
                             inline = false,
                         },
                         {
-                            name = "⚡ كود الدخول المباشر:",
+                            name = "⚡ Direct Join Code:",
                             value = string.format("```lua\n%s\n```", joinScript),
                             inline = false,
                         },
@@ -302,7 +302,7 @@ function Notifier.NotifySwordDealer(dealerData, Config, Constants, Utils)
     local joinScript = Utils.GetJoinScript(placeId, game.JobId)
 
     if Config.NotifyInGame then
-        Utils.Notify("⚔️ بائع السيوف الأسطوري!", "Legendary Sword Dealer متواجد في البحر الثاني!", 8)
+        Utils.Notify("⚔️ Legendary Sword Dealer!", "Legendary Sword Dealer is available in Sea 2!", 8)
     end
     if Config.SoundAlert then
         Utils.PlayAlertSound()
@@ -311,11 +311,11 @@ function Notifier.NotifySwordDealer(dealerData, Config, Constants, Utils)
     if Config.WebhookEnabled and Config.WebhookURL and Config.WebhookURL ~= "" then
         local payload = {
             username = "Delta Event Finder",
-            content = "⚔️ **بائع السيوف الأسطوري (Legendary Sword Dealer) متواجد في السيرفر!**",
+            content = "⚔️ **The Legendary Sword Dealer is in this server!**",
             embeds = {
                 {
-                    title = "⚔️ Legendary Sword Dealer رُصد في Sea 2",
-                    description = "البائع موجود لبيع أحد السيوف الأسطورية (Shisui, Wando, Saddi)!",
+                    title = "⚔️ Legendary Sword Dealer detected in Sea 2",
+                    description = "The dealer is selling one of the legendary swords (Shisui, Wando, Saddi)!",
                     color = Constants.SpecialColors.SwordDealer,
                     fields = {
                         {
@@ -324,7 +324,7 @@ function Notifier.NotifySwordDealer(dealerData, Config, Constants, Utils)
                             inline = false,
                         },
                         {
-                            name = "⚡ كود الدخول للحساب الأساسي:",
+                            name = "⚡ Main Account Join Code:",
                             value = string.format("```lua\n%s\n```", joinScript),
                             inline = false,
                         },

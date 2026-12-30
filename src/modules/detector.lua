@@ -75,7 +75,7 @@ function Detector.ScanFruits(Config, Constants)
                         table.insert(foundFruits, {
                             Name = fruitBase .. " Fruit",
                             BaseName = fruitBase,
-                            Arabic = fruitData.Arabic or fruitBase,
+                            English = fruitData.English or fruitBase,
                             Rarity = rarity,
                             RarityName = Constants.RarityNames[rarity] or "Unknown",
                             Price = fruitData.Price or 0,
@@ -118,7 +118,7 @@ function Detector.ScanBosses(Config, Constants)
                 table.insert(foundBosses, {
                     Name = name,
                     Type = "Elite",
-                    Arabic = eliteInfo.Arabic or name,
+                    English = eliteInfo.English or name,
                     Title = eliteInfo.Title or name,
                     Health = math.floor(humanoid.Health),
                     MaxHealth = math.floor(humanoid.MaxHealth),
@@ -136,7 +136,7 @@ function Detector.ScanBosses(Config, Constants)
                 table.insert(foundBosses, {
                     Name = name,
                     Type = bossInfo.Tier or "Boss",
-                    Arabic = bossInfo.Arabic or name,
+                    English = bossInfo.English or name,
                     Title = name,
                     Health = math.floor(humanoid.Health),
                     MaxHealth = math.floor(humanoid.MaxHealth),

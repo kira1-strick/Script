@@ -115,7 +115,7 @@ function Hop.TeleportToJobId(placeId, targetJobId, Utils)
     visitedServers[targetJobId] = true
     saveHistory(Utils)
 
-    Utils.Notify("Delta Hopper", "جاري الانتقال للسيرفر: " .. string.sub(targetJobId, 1, 8) .. "...", 4)
+    Utils.Notify("Delta Hopper", "Switching to server: " .. string.sub(targetJobId, 1, 8) .. "...", 4)
 
     local success, err = pcall(function()
         TeleportService:TeleportToPlaceInstance(placeId, targetJobId, player)
@@ -134,7 +134,7 @@ function Hop.HopOnce(placeId, Config, Utils)
     if targetId then
         return Hop.TeleportToJobId(placeId, targetId, Utils)
     else
-        Utils.Notify("Delta Hopper", "لم يتم العثور على سيرفر متاح حالياً، يعاد المحاولة...", 3)
+        Utils.Notify("Delta Hopper", "No available server found. Retrying...", 3)
         return false, "No server found"
     end
 end
@@ -154,7 +154,7 @@ function Hop.StartAutoHop(placeId, Config, Utils, scanCallback)
             if scanResult and scanResult.HasTarget and Config.AutoStayOnFind then
                 isHoppingActive = false
                 Utils.PlayAlertSound()
-                Utils.Notify("لقطة نادرة! 🎯", "تم العثور على هدف وإيقاف التنقل التلقائي لتثبيت الحساب.", 8)
+                Utils.Notify("Rare Find! 🎯", "A target was found. Auto Hop has stopped to keep this server available.", 8)
                 break
             end
 
