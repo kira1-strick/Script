@@ -1,5 +1,5 @@
 --[[
-    Blox Fruits UI Module - Redz Hub Style (Delta Mobile v2.4 Patched)
+    Blox Fruits UI Module - Redz Hub Style (Delta Mobile v2.5 Patched)
     - Folder-isolated Config (DeltaBloxFruits/DeltaBlox_Config.json) + Inspect Remotes button
     - gethui() -> CoreGui -> PlayerGui safe parenting chain
     - 3-state Fruit Filter cycler (RareOnly -> MythicalOnly -> All) synced with NotifyAllFruits
@@ -278,7 +278,7 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
     Title.Position = UDim2.new(0, 24, 0, 0)
     Title.BackgroundTransparency = 1
     Title.Font = Enum.Font.GothamBold
-    Title.Text = "REDZ STYLE • BLOX FRUITS FINDER v2.4"
+    Title.Text = "REDZ STYLE • BLOX FRUITS FINDER v2.5"
     Title.TextColor3 = C_TEXT
     Title.TextSize = 12
     Title.TextTruncate = Enum.TextTruncate.AtEnd
@@ -548,6 +548,21 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
         saveConfig()
     end)
 
+    local _, setFallbackToggleUI = createToggle(tabHopper, "🎲 Fallback Random Hop (Anti-429)", Config.FallbackRandomTeleport ~= false, function(val)
+        Config.FallbackRandomTeleport = val
+        saveConfig()
+    end)
+
+    local _, setDirectRandomToggleUI = createToggle(tabHopper, "⚡ Direct Random Hop (Skip API)", Config.DirectRandomHop == true, function(val)
+        Config.DirectRandomHop = val
+        saveConfig()
+        if val then
+            Utils.Notify("Hopper", "Direct mode: skipping Roblox API.", 3)
+        else
+            Utils.Notify("Hopper", "Smart mode: API + pool + random fallback.", 3)
+        end
+    end)
+
     createButton(tabHopper, "⏩ Hop to Next Server", C_ACCENT, function()
         task.spawn(function()
             Hop.HopOnce(game.PlaceId, Config, Utils)
@@ -810,6 +825,8 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
         setHopToggleUI(Config.AutoHop)
         setStayToggleUI(Config.AutoStayOnFind)
         setAutoTpToggleUI(Config.AutoTeleport)
+        setFallbackToggleUI(Config.FallbackRandomTeleport ~= false)
+        setDirectRandomToggleUI(Config.DirectRandomHop == true)
         setBossToggleUI(Config.DetectBosses)
         setRaidToggleUI(Config.DetectRaidBosses)
         setEliteToggleUI(Config.DetectEliteBosses)
@@ -1076,26 +1093,174 @@ function UI.RenderLiveResults(tabLive, scanResult, Config, Constants, Utils)
     end
 end
 
+local skippedFruitJobId = nil
+local skippedFruitKeys = {}
+
+local function normalizeFruitKey(rawName)
+    local s = string.lower(tostring(rawName or ""))
+    s = s:gsub("%s*fruit$", "")
+    s = s:gsub("%s+", "")
+    local dashPos = string.find(s, "-", 1, true)
+    if dashPos then
+        s = string.sub(s, 1, dashPos - 1)
+    end
+    return s
+end
+
+local function isFruitToolObj(inst)
+    if not inst or not inst:IsA("Tool") then return false end
+    local orig = inst:GetAttribute("OriginalName")
+    if type(orig) == "string" and orig ~= "" then return true end
+    return string.find(string.lower(tostring(inst.Name or "")), "fruit", 1, true) ~= nil
+end
+
+local function snapshotFruitTools()
+    local map = {}
+    local lp = Players.LocalPlayer
+    if not lp then return map end
+    for _, container in ipairs({ lp:FindFirstChildOfClass("Backpack"), lp.Character }) do
+        if container then
+            for _, child in ipairs(container:GetChildren()) do
+                if isFruitToolObj(child) then map[child] = true end
+            end
+        end
+    end
+    return map
+end
+
+local function findNewFruitTool(beforeMap)
+    local lp = Players.LocalPlayer
+    if not lp then return nil end
+    for _, container in ipairs({ lp:FindFirstChildOfClass("Backpack"), lp.Character }) do
+        if container then
+            for _, child in ipairs(container:GetChildren()) do
+                if isFruitToolObj(child) and not beforeMap[child] then return child end
+            end
+        end
+    end
+    return nil
+end
+
+local function isFruitToolHeld(tool)
+    local lp = Players.LocalPlayer
+    if not (lp and tool and tool.Parent) then return false end
+    return tool.Parent == lp.Character or tool.Parent == lp:FindFirstChildOfClass("Backpack")
+end
+
+local function tryStorePickedFruit(tool, Config)
+    if not (tool and tool:IsA("Tool")) then return "missing", nil end
+    local origName = tool:GetAttribute("OriginalName")
+    if type(origName) ~= "string" or origName == "" then
+        local base = tostring(tool.Name or ""):gsub("%s*Fruit$", ""):gsub("^%s+", ""):gsub("%s+$", "")
+        if base == "" then return "missing", tool.Name end
+        origName = base .. "-" .. base
+    end
+
+    local rs = game:GetService("ReplicatedStorage")
+    local remotes = rs:FindFirstChild("Remotes")
+    local commF = remotes and remotes:FindFirstChild("CommF_")
+    if not commF then return "full", origName end
+
+    local retries = math.max(1, math.floor(tonumber(Config.MaxStoreRetries) or 2))
+    local retryDelay = math.max(0.05, tonumber(Config.StoreRetryDelay) or 0.3)
+
+    for _ = 1, retries do
+        if not isFruitToolHeld(tool) then
+            return "stored", origName
+        end
+        local ok, res = pcall(function()
+            return commF:InvokeServer("StoreFruit", origName, tool)
+        end)
+        task.wait(retryDelay)
+        local char = Players.LocalPlayer and Players.LocalPlayer.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if (ok and res == true) or (hum and hum.Health > 0 and not isFruitToolHeld(tool)) then
+            return "stored", origName
+        end
+    end
+    return "full", origName
+end
+
 function UI.HandleScanResults(scanResult, Config, Constants, Utils, Notifier)
     if not scanResult then return end
 
-    local autoTeleported = false
-    for _, fruit in ipairs(scanResult.Fruits or {}) do
-        Notifier.NotifyFruit(fruit, Config, Constants, Utils)
-        if Config.AutoTeleport and not autoTeleported then
-            local livePos = resolveLiveTargetPosition(fruit.Instance, fruit.Position, Utils, false)
-            if livePos then
-                local ok = pcall(function()
-                    local char = Players.LocalPlayer.Character
-                    local hrp = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
-                    if hrp then
-                        hrp.CFrame = CFrame.new(livePos + Vector3.new(0, 3, 0))
+    local jobId = tostring(game.JobId or "")
+    if skippedFruitJobId ~= jobId then
+        skippedFruitJobId = jobId
+        table.clear(skippedFruitKeys)
+    end
+
+    local fruits = scanResult.Fruits or {}
+    local skipFull = (Config.SkipFullFruit ~= false)
+    local allSkipped = (#fruits > 0)
+    local collectedAny = false
+
+    for _, fruit in ipairs(fruits) do
+        local fKey = normalizeFruitKey(fruit.OriginalName or fruit.Name or (fruit.Instance and fruit.Instance.Name))
+        local alreadySkipped = (fKey ~= "" and skippedFruitKeys[fKey] == true)
+
+        if not alreadySkipped then
+            Notifier.NotifyFruit(fruit, Config, Constants, Utils)
+            local handledAsSkipped = false
+
+            if Config.AutoTeleport then
+                local livePos = resolveLiveTargetPosition(fruit.Instance, fruit.Position, Utils, false)
+                if livePos then
+                    local beforeTools = snapshotFruitTools()
+                    local ok = pcall(function()
+                        local char = Players.LocalPlayer.Character
+                        local hrp = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
+                        if hrp then
+                            hrp.CFrame = CFrame.new(livePos + Vector3.new(0, 3, 0))
+                        end
+                    end)
+                    if ok and Config.AutoStoreFruit ~= false then
+                        task.wait(0.35)
+                        local picked = findNewFruitTool(beforeTools)
+                        if picked then
+                            local status, storedName = tryStorePickedFruit(picked, Config)
+                            if status == "stored" then
+                                collectedAny = true
+                                if Utils and Utils.Notify then
+                                    Utils.Notify("Fruit Stored", "Stored: " .. tostring(storedName), 4)
+                                end
+                            elseif status == "full" then
+                                if Config.FullStorageAction == "Stop" then
+                                    scanResult.StopReason = "full_storage"
+                                    scanResult.HasTarget = true
+                                    return
+                                elseif skipFull then
+                                    if fKey ~= "" then skippedFruitKeys[fKey] = true end
+                                    handledAsSkipped = true
+                                    if Utils and Utils.Notify then
+                                        Utils.Notify("Storage Full - Skip", "Skipped " .. tostring(storedName) .. " (tidak di-drop), lanjut hop.", 4)
+                                    end
+                                end
+                            end
+                        end
+                    elseif ok then
+                        collectedAny = true
                     end
-                end)
-                if ok then
-                    autoTeleported = true
                 end
             end
+
+            if not handledAsSkipped then
+                allSkipped = false
+            end
+        end
+    end
+
+    local hasOtherTargets = (#(scanResult.Bosses or {}) > 0)
+        or (scanResult.Mirage and scanResult.Mirage.Found == true)
+        or (scanResult.FullMoon and scanResult.FullMoon.IsFullMoon == true)
+        or (scanResult.SwordDealer and scanResult.SwordDealer.Found == true)
+
+    -- Jika semua buah di server sudah di-skip karena storage full (atau sudah berhasil disimpan semua) dan tidak ada target lain,
+    -- turunkan HasTarget agar StartAutoHop langsung hop pakai EmptyServerHopDelay (0.15s) tanpa nyangkut di AutoStayOnFind.
+    if Config.AutoTeleport and #fruits > 0 and not hasOtherTargets and ((skipFull and allSkipped) or (collectedAny and not allSkipped and Config.AutoStoreFruit ~= false)) then
+        if skipFull and allSkipped then
+            scanResult.HasTarget = false
+            scanResult.AllFruitsSkipped = true
         end
     end
 
