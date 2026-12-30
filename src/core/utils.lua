@@ -1,5 +1,5 @@
 --[[
-    Blox Fruits Utils - Mobile / Delta Optimized (v2.4 Patched)
+    Blox Fruits Utils - Mobile / Delta Optimized (v2.5 Patched)
     Handles HTTP requests, clipboard, multitouch-safe dragging, notifications,
     audio, formatting helpers, viewport helper, and safe read-only CommF_ lookup.
 ]]
@@ -40,7 +40,31 @@ function Utils.GetMaxPlayers()
     return 12
 end
 
--- Delta Mobile Compatible HTTP Request Wrapper
+-- Delta Mobile Compatible HTTP Request Wrapper (normalized + HttpGet fallback)
+local function normalizeHttpResponse(raw)
+    if type(raw) ~= "table" then
+        return raw
+    end
+    local status = raw.StatusCode
+    if status == nil then status = raw.status_code end
+    if status == nil then status = raw.Status end
+    local body = raw.Body
+    if body == nil then body = raw.body end
+    local headers = raw.Headers
+    if headers == nil then headers = raw.headers end
+    local success = raw.Success
+    if success == nil then success = raw.success end
+    if success == nil and type(status) == "number" then
+        success = (status >= 200 and status < 300)
+    end
+    return {
+        Success = success,
+        StatusCode = tonumber(status),
+        Body = body,
+        Headers = headers,
+    }
+end
+
 function Utils.HttpRequest(options)
     local requestFn = (syn and syn.request)
         or (http and http.request)
@@ -48,21 +72,39 @@ function Utils.HttpRequest(options)
         or request
         or (fluxus and fluxus.request)
 
-    if not requestFn then
-        warn("[DeltaUtils] No compatible HTTP request function found in executor!")
-        return nil, "No HTTP function"
+    if requestFn then
+        local success, response = pcall(function()
+            return requestFn(options)
+        end)
+
+        if not success then
+            warn("[DeltaUtils] HTTP Request failed: " .. tostring(response))
+            return nil, response
+        end
+
+        return normalizeHttpResponse(response)
     end
 
-    local success, response = pcall(function()
-        return requestFn(options)
-    end)
-
-    if not success then
-        warn("[DeltaUtils] HTTP Request failed: " .. tostring(response))
-        return nil, response
+    -- Fallback to game:HttpGet strictly for GET requests if executor lacks request()
+    local method = options and options.Method and string.upper(tostring(options.Method)) or "GET"
+    local url = options and options.Url
+    if method == "GET" and type(url) == "string" and url ~= "" then
+        local okGet, body = pcall(function()
+            return game:HttpGet(url)
+        end)
+        if okGet and type(body) == "string" then
+            return {
+                Success = true,
+                StatusCode = 200,
+                Body = body,
+                Headers = {},
+            }
+        end
+        return nil, tostring(body or "HttpGet failed")
     end
 
-    return response
+    warn("[DeltaUtils] No compatible HTTP request function found in executor!")
+    return nil, "No HTTP function"
 end
 
 -- Delta Mobile Compatible Clipboard Helper
@@ -652,7 +694,9 @@ end
 -- CONFIG PERSISTENCE (DeltaBloxFruits/DeltaBlox_Config.json)
 -- ==========================================
 local DEFAULT_CONFIG_SNAPSHOT = nil
+local CONFIG_SCHEMA_VERSION = 26
 local CONFIG_KEYS = {
+    "ConfigVersion",
     "WebhookURL",
     "WebhookEnabled",
     "FruitFilter",
@@ -677,6 +721,20 @@ local CONFIG_KEYS = {
     "ServerPoolTTLSeconds",
     "HopCacheTTLSeconds",
     "RestrictedTTLSeconds",
+    "FallbackRandomTeleport",
+    "DirectRandomHop",
+    "UseHybridHop",
+    "PreferServerBrowser",
+    "BrowserMaxPagesPerFetch",
+    "BrowserTotalPages",
+    "BrowserCooldownSeconds",
+    "FastScanDelay",
+    "EmptyServerHopDelay",
+    "AutoStoreFruit",
+    "MaxStoreRetries",
+    "StoreRetryDelay",
+    "SkipFullFruit",
+    "FullStorageAction",
     "AutoStayOnFind",
     "AutoTeleport",
     "SoundAlert",
@@ -727,36 +785,112 @@ function Utils.SanitizeConfig(Config)
         Config.NotifyAllFruits = false
     end
 
+    if not isFiniteNumber(Config.ConfigVersion) or Config.ConfigVersion < CONFIG_SCHEMA_VERSION then
+        Config.ConfigVersion = CONFIG_SCHEMA_VERSION
+    else
+        Config.ConfigVersion = math.floor(Config.ConfigVersion)
+    end
+
     if Config.ServerSortOrder ~= "Asc" and Config.ServerSortOrder ~= "Desc" then
-        Config.ServerSortOrder = "Desc"
+        Config.ServerSortOrder = "Asc"
     end
 
     if not isFiniteNumber(Config.HopDelay) or Config.HopDelay < 0 then
-        Config.HopDelay = 8
+        Config.HopDelay = 12
     end
 
     if not isFiniteNumber(Config.MinServerPlayers) or Config.MinServerPlayers < 1 then
-        Config.MinServerPlayers = 4
+        Config.MinServerPlayers = 2
     else
         Config.MinServerPlayers = math.floor(Config.MinServerPlayers)
     end
 
     if not isFiniteNumber(Config.MaxServerPlayers) or Config.MaxServerPlayers < Config.MinServerPlayers then
-        Config.MaxServerPlayers = math.max(10, Config.MinServerPlayers)
+        Config.MaxServerPlayers = math.max(11, Config.MinServerPlayers)
     else
         Config.MaxServerPlayers = math.floor(Config.MaxServerPlayers)
     end
 
     if not isFiniteNumber(Config.HopMaxPages) then
-        Config.HopMaxPages = 7
+        Config.HopMaxPages = 2
     else
-        Config.HopMaxPages = math.max(1, math.min(7, math.floor(Config.HopMaxPages)))
+        Config.HopMaxPages = math.max(1, math.min(5, math.floor(Config.HopMaxPages)))
     end
 
     if not isFiniteNumber(Config.ServerPoolTTLSeconds) then
-        Config.ServerPoolTTLSeconds = 30
+        Config.ServerPoolTTLSeconds = 180
     else
-        Config.ServerPoolTTLSeconds = math.max(10, math.min(180, math.floor(Config.ServerPoolTTLSeconds)))
+        Config.ServerPoolTTLSeconds = math.max(10, math.min(600, math.floor(Config.ServerPoolTTLSeconds)))
+    end
+
+    if type(Config.FallbackRandomTeleport) ~= "boolean" then
+        Config.FallbackRandomTeleport = true
+    end
+
+    if type(Config.DirectRandomHop) ~= "boolean" then
+        Config.DirectRandomHop = false
+    end
+
+    if type(Config.UseHybridHop) ~= "boolean" then
+        Config.UseHybridHop = true
+    end
+
+    if type(Config.PreferServerBrowser) ~= "boolean" then
+        Config.PreferServerBrowser = true
+    end
+
+    if not isFiniteNumber(Config.BrowserMaxPagesPerFetch) then
+        Config.BrowserMaxPagesPerFetch = 6
+    else
+        Config.BrowserMaxPagesPerFetch = math.max(1, math.min(20, math.floor(Config.BrowserMaxPagesPerFetch)))
+    end
+
+    if not isFiniteNumber(Config.BrowserTotalPages) then
+        Config.BrowserTotalPages = 100
+    else
+        Config.BrowserTotalPages = math.max(10, math.min(200, math.floor(Config.BrowserTotalPages)))
+    end
+
+    if not isFiniteNumber(Config.BrowserCooldownSeconds) then
+        Config.BrowserCooldownSeconds = 180
+    else
+        Config.BrowserCooldownSeconds = math.max(30, math.min(900, math.floor(Config.BrowserCooldownSeconds)))
+    end
+
+    if not isFiniteNumber(Config.FastScanDelay) or Config.FastScanDelay < 0 then
+        Config.FastScanDelay = 1.0
+    else
+        Config.FastScanDelay = math.min(10, Config.FastScanDelay)
+    end
+
+    if not isFiniteNumber(Config.EmptyServerHopDelay) or Config.EmptyServerHopDelay < 0 then
+        Config.EmptyServerHopDelay = 0.15
+    else
+        Config.EmptyServerHopDelay = math.min(30, Config.EmptyServerHopDelay)
+    end
+
+    if type(Config.AutoStoreFruit) ~= "boolean" then
+        Config.AutoStoreFruit = true
+    end
+
+    if not isFiniteNumber(Config.MaxStoreRetries) then
+        Config.MaxStoreRetries = 2
+    else
+        Config.MaxStoreRetries = math.max(1, math.min(5, math.floor(Config.MaxStoreRetries)))
+    end
+
+    if not isFiniteNumber(Config.StoreRetryDelay) or Config.StoreRetryDelay < 0.05 then
+        Config.StoreRetryDelay = 0.3
+    else
+        Config.StoreRetryDelay = math.min(3, Config.StoreRetryDelay)
+    end
+
+    if type(Config.SkipFullFruit) ~= "boolean" then
+        Config.SkipFullFruit = true
+    end
+
+    if Config.FullStorageAction ~= "Hop" and Config.FullStorageAction ~= "Stop" then
+        Config.FullStorageAction = "Hop"
     end
 
     if not isFiniteNumber(Config.HopCacheTTLSeconds) or Config.HopCacheTTLSeconds < 60 then
@@ -792,12 +926,14 @@ function Utils.LoadConfig(Config, fileName)
 
     local targetFile = Utils.ResolveDataFile(rawName)
     local loaded = false
+    local loadedVersion = 0
     local okCheck, exists = safeIsFile(targetFile)
     if okCheck and exists then
         pcall(function()
             local content = readfile(targetFile)
             local data = Utils.JsonDecode(content)
             if type(data) == "table" then
+                loadedVersion = tonumber(data.ConfigVersion) or 0
                 for _, k in ipairs(CONFIG_KEYS) do
                     local val = data[k]
                     if val ~= nil and type(val) == type(Config[k]) then
@@ -811,7 +947,40 @@ function Utils.LoadConfig(Config, fileName)
         end)
     end
 
+    local needsUpgradeSave = false
+    if loaded and loadedVersion < 25 then
+        -- One-time upgrade from legacy (< v2.5) aggressive hopper settings that trigger HTTP 429
+        Config.ServerSortOrder = "Asc"
+        Config.HopMaxPages = math.min(tonumber(Config.HopMaxPages) or 2, 2)
+        Config.ServerPoolTTLSeconds = math.max(tonumber(Config.ServerPoolTTLSeconds) or 180, 180)
+        Config.HopDelay = math.max(tonumber(Config.HopDelay) or 12, 12)
+        Config.MinServerPlayers = math.min(tonumber(Config.MinServerPlayers) or 2, 2)
+        Config.MaxServerPlayers = math.max(tonumber(Config.MaxServerPlayers) or 11, 11)
+        Config.FallbackRandomTeleport = true
+        Config.DirectRandomHop = false
+        needsUpgradeSave = true
+        print("[DeltaBlox] Upgraded hopper config -> v2.5 (anti-429 + random fallback).")
+    end
+    if loaded and loadedVersion < CONFIG_SCHEMA_VERSION then
+        -- One-time upgrade to v2.6 (hybrid __ServerBrowser + fast empty-server hop + skip full fruit)
+        if type(Config.UseHybridHop) ~= "boolean" then Config.UseHybridHop = true end
+        if type(Config.PreferServerBrowser) ~= "boolean" then Config.PreferServerBrowser = true end
+        if not isFiniteNumber(Config.FastScanDelay) then Config.FastScanDelay = 1.0 end
+        if not isFiniteNumber(Config.EmptyServerHopDelay) then Config.EmptyServerHopDelay = 0.15 end
+        if type(Config.AutoStoreFruit) ~= "boolean" then Config.AutoStoreFruit = true end
+        if type(Config.SkipFullFruit) ~= "boolean" then Config.SkipFullFruit = true end
+        if Config.FullStorageAction ~= "Hop" and Config.FullStorageAction ~= "Stop" then
+            Config.FullStorageAction = "Hop"
+        end
+        Config.ConfigVersion = CONFIG_SCHEMA_VERSION
+        needsUpgradeSave = true
+        print("[DeltaBlox] Upgraded hopper config -> v2.6 (hybrid + fast empty hop + skip full fruit).")
+    end
+
     Utils.SanitizeConfig(Config)
+    if needsUpgradeSave and type(writefile) == "function" then
+        Utils.SaveConfig(Config, rawName)
+    end
     return loaded
 end
 
