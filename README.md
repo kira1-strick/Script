@@ -1,207 +1,211 @@
 # 🍎 Redz Style Blox Fruits Finder & Server Hopper (Delta Mobile Edition)
 
-سكربت فحص وتتبع سيرفرات مخصص للعبة **Roblox - Blox Fruits** ومحسن خصيصاً ليعمل بسلاسة تامة على هواتف الأندرويد والآيفون عبر منفذ **Delta Executor** (ويدعم المحاكيات والـ PC).
+A server-scanning and tracking script for **Roblox - Blox Fruits**, optimized to run on Android and iOS through **Delta Executor** (also supporting emulators and PC).
 
-تم تصميم الواجهة بمظهر وتجربة استخدام مشابهة لسكربتات **Redz Hub** و **Quantum Hub** الشهيرة، مع أيقونة عائمة قابلة للسحب باللمس، وأزرار تشغيل وإطفاء مرنة (Toggles).
-
----
-
-## ⚠️ تنبيه أمني وإخلاء مسؤولية مهم (Disclaimer & Safety Warning)
-
-> **تحذير شديد الأهمية:**
-> - استخدام برامج الطرف الثالث والسكربتات في روبلوكس يعتبر **مخالفاً لشروط الخدمة الرسمية (Roblox Terms of Service)**.
-> - قد يؤدي استخدام السكربتات إلى **حظر حسابك مؤقتاً أو نهائياً (Account Ban)** أو تصفير بياناتك باللعبة.
-> - **الاستراتيجية الآمنة:** لا تستخدم حسابك الرئيسي الأساسي في الفحص أو التنقل العشوائي (Auto Hop). اتبع طريقة **الحساب الثانوي للفحص** المشروحة أدناه لحماية حسابك الرئيسي تماماً.
-> - المطور والمستودع غير مسؤولين عن أي استخدام خاطئ أو أي عقوبات تقع على حسابات اللاعبين من قِبل روبلوكس أو مطوري اللعبة.
+The interface is inspired by the look and user experience of popular scripts such as **Redz Hub** and **Quantum Hub**. It includes a draggable floating icon and flexible on/off toggles.
 
 ---
 
-## ✨ المميزات الرئيسية للسكربت
+## ⚠️ Important Safety Warning and Disclaimer
 
-1. **🚀 سيرفر هوب تلقائي وذكي (Smart Server Hopper):**
-   - يجلب قائمة السيرفرات العامة للعبة عبر Roblox Games API الرسمي.
-   - ذاكرة ذكية تمنع تكرار الدخول إلى نفس السيرفر مرتين (`Anti-Repeat Cache`).
-   - يتجنب السيرفرات الممتلئة أو شبه الفارغة تلقائياً.
-   - يدعم إيقاف التنقل فور العثور على هدف نادر (`Auto Stay On Find`).
-
-2. **🍇 كاشف الفواكه المرسبنة على الخريطة (Spawned Fruit Detector):**
-   - يفحص مجلدات الخريطة ويكتشف الفواكه الساقطة على الأرض بدقة.
-   - فلتر مخصص للفواكه:
-     - **الفواكه النادرة والأسطورية فقط (`Rare & Mythical`):** كيتسوني (Kitsune)، دراغون (Dragon)، ليوبارد (Leopard)، دو/عجين (Dough)، بورتال (Portal)، بوذا (Buddha)، وغيرها.
-     - **جميع الفواكه (`All Fruits`):** من أدنى ندرة حتى أعلى ندرة.
-   - يوضح اسم الفاكهة بالعربي والإنجليزي، ندرتها، سعرها، وبعدها عن اللاعب بالأمتار.
-   - زر انتقال فوري بالتيليبورت لمكان الفاكهة مباشرة لالتقاطها.
-
-3. **👑 كاشف البوسات والإيليت (Boss & Elite Hunter Detector):**
-   - كشف قراصنة الإيليت في البحر الثالث: **Urban** و **Deandre** و **Diablo**.
-   - كشف بوسات الريد والأحداث الخاصة: **rip_indra**، **Dough King**، **Cake Prince**، **Darkbeard**، **Soul Reaper**، **Cursed Captain**، **Order (Law)**، وغيرها.
-   - يعرض صحة البوس المتبقية بالنسبة المئوية وموقعه مع زر تيليبورت.
-
-4. **🏝️ كاشف جزيرة الميراج والقمر الكامل (Mirage Island & Full Moon):**
-   - كاشف فوري لظهور جزيرة الميراج وجزيرة الكيتسوني (معطل افتراضياً لمنع التأخير، ويمكن تفعيله بضغطة زر).
-   - كاشف ذروة اكتمال القمر 100% (Full Moon) لتسهيل سحب المقبض وتطوير Race V4.
-
-5. **🗡️ كاشف بائع السيوف الأسطوري (Legendary Sword Dealer):**
-   - يرصد وجود بائع سيوف زورو الثلاثية في البحر الثاني فور رسبنته.
-
-6. **📡 تكامل ديسكورد ويب هوك (Discord Webhook Integration):**
-   - يرسل بطاقة تفاعلية أنيقة (Rich Embed) باللون المناسب لندرة الفاكهة أو البوس.
-   - تحتوي الرسالة على:
-     - اسم الفاكهة/البوس والتفاصيل.
-     - رقم البحر (Sea 1, 2, 3) وعدد اللاعبين.
-     - معرّف السيرفر (`JobId`).
-     - **كود جاهز للنسخ والدخول المباشر** ينقلك للسيرفر بضغطة واحدة.
+> **Important warning:**
+> - Using third-party software and scripts in Roblox may violate the official **Roblox Terms of Use**.
+> - Using scripts may result in a temporary or permanent **account ban** or loss of in-game data.
+> - **Safer approach:** Do not use your primary account for scanning or random server hopping. The secondary-account scanning approach described below may reduce the risk to your main account, but it does not eliminate that risk.
+> - The developer and repository are not responsible for misuse or for penalties imposed by Roblox or the game developers.
 
 ---
 
-## ❓ ما هو الـ Discord Webhook وكيف تسويه؟ (شرح مبسط جداً)
+## ✨ Main Features
 
-### ما هو الويب هوك (Webhook)؟
-الـ Webhook هو عبارة عن **رابط خاص وسري** تصنعه داخل سيرفرك الشخصي في تطبيق Discord. 
-عندما يحصل السكربت على هذا الرابط، يستطيع إرسال رسائل وتنبيهات وصور تلقائياً إلى تلك القناة بدون الحاجة لكتابة بريد أو كلمة سر وبدون فتح ديسكورد بنفسك!
+1. **🚀 Smart Server Hopper:**
+   - Retrieves public game server lists through the Roblox Games API.
+   - Uses an `Anti-Repeat Cache` to avoid joining the same server more than once.
+   - Automatically avoids full or nearly empty servers.
+   - Supports stopping server hopping as soon as a rare target is found (`Auto Stay On Find`).
 
-### كيف تنشئ Webhook خاص بك في 3 خطوات بسيطة:
-1. **افتح تطبيق ديسكورد** على جوالك أو جهازك وادخل إلى سيرفرك الخاص (أو أنشئ سيرفر مجاني جديد خاص بك).
-2. ادخل على القناة النصية التي ترغب أن تصلك التنبيهات فيها (مثلاً `#fruit-alerts`):
-   - اضغط على **علامة الترس (Edit Channel)** لإعدادات القناة.
-   - اختر تبويب **التكاملات (Integrations)** ثم اضغط على **Webhooks**.
-   - اضغط على زر **New Webhook**.
-3. غيّر اسمه إن أردت (مثلاً: *Blox Fruits Alerts*) ثم اضغط على زر **Copy Webhook URL**.
-4. **الصق الرابط في السكربت:**
-   - إما أن تلصقه في خانة **الويب هوك** داخل واجهة السكربت مباشرة وتضغط تفعيل.
-   - أو تضعه في ملف الإعدادات `src/config.lua` في سطر `WebhookURL = "رابطك_هنا"`.
-   - اضغط على زر **"🧪 إرسال رسالة تجريبية"** للتأكد من وصول الرسالة لقناتك بنجاح!
+2. **🍇 Spawned Fruit Detector:**
+   - Scans map folders and detects fruits spawned on the ground.
+   - Includes fruit filters:
+     - **Rare and Mythical fruits:** Kitsune, Dragon, Leopard, Dough, Portal, Buddha, and others.
+     - **All Fruits:** From the lowest to the highest rarity.
+   - Displays the fruit name, rarity, price, and distance from the player in meters.
+   - Provides a teleport button for moving directly to a detected fruit.
+
+3. **👑 Boss and Elite Hunter Detector:**
+   - Detects Elite Pirates in Sea 3: **Urban**, **Deandre**, and **Diablo**.
+   - Detects raid bosses and special-event bosses, including **rip_indra**, **Dough King**, **Cake Prince**, **Darkbeard**, **Soul Reaper**, **Cursed Captain**, and **Order (Law)**.
+   - Displays the boss's remaining health percentage and location, with a teleport button.
+
+4. **🏝️ Mirage Island and Full Moon Detector:**
+   - Detects Mirage Island and Kitsune Island. These checks are disabled by default to reduce scanning overhead and can be enabled from the interface.
+   - Detects the 100% Full Moon phase to help with Race V4-related activities.
+
+5. **🗡️ Legendary Sword Dealer Detector:**
+   - Detects the Legendary Sword Dealer in Sea 2 when the dealer spawns.
+
+6. **📡 Discord Webhook Integration:**
+   - Sends rich Discord embeds with colors corresponding to the detected fruit or boss.
+   - Notifications include:
+     - Fruit or boss names and details.
+     - Sea number (Sea 1, 2, or 3) and player count.
+     - Server identifier (`JobId`).
+     - A ready-to-copy join code for opening the same server.
 
 ---
 
-## 📲 طريقة التركيب والتشغيل على Delta Executor (جوال)
+## ❓ What Is a Discord Webhook?
 
-1. حمّل وشغّل تطبيق **Delta Executor** على جوالك (أندرويد أو iOS).
-2. افتح لعبة **Roblox** ثم ادخل سيرفر لعبة **Blox Fruits** (أي بحر 1 أو 2 أو 3).
-3. بعد ظهور أيقونة Delta، اضغط عليها لفتح محرر الأكواد (Script Hub / Code Editor).
-4. يمكنك تشغيل السكربت بإحدى الطرق التالية:
+A **Webhook** is a private URL that you create for a channel on your Discord server. When the script has this URL, it can send messages and alerts to that channel automatically, without needing your Discord email or password.
 
-### الطريقة الأولى: رابط التحميل السريع المباشر (موصى بها)
-انسخ السطر التالي والصقه داخل Delta ثم اضغط **Execute**:
+### Create a Webhook
+
+1. Open Discord on your phone or computer and select your server (or create a server).
+2. Open the text channel where you want to receive alerts, such as `#fruit-alerts`:
+   - Select **Edit Channel**.
+   - Open **Integrations**, then select **Webhooks**.
+   - Select **New Webhook**.
+3. Rename the webhook if you like (for example, *Blox Fruits Alerts*), then select **Copy Webhook URL**.
+4. Add the URL to the script:
+   - Paste it into the Webhook field in the script interface and enable it, or
+   - Set `WebhookURL = "YOUR_URL_HERE"` in `src/config.lua`.
+   - Use **🧪 Send Test Message** to check whether the message reaches your Discord channel.
+
+---
+
+## 📲 Installation and Setup with Delta Executor (Mobile)
+
+1. Open **Delta Executor** on your Android or iOS device.
+2. Open **Roblox** and join a **Blox Fruits** server (Sea 1, 2, or 3).
+3. After the Delta icon appears, open its script editor (**Script Hub / Code Editor**).
+4. Run the script using one of the following methods.
+
+### Method 1: Direct Loader (Recommended)
+
+Copy the following line into Delta and select **Execute**:
 
 ```lua
 loadstring(game:HttpGet("https://raw.githubusercontent.com/slam27893-del/Script/main/bundle.lua"))()
 ```
 
-> 💡 **ملاحظة مهمة:** يمكنك الضغط على **Execute** أكثر من مرة بدون أي مشكلة. السكربت **لا يحتوي على أي قفل إعادة تشغيل** — في كل مرة تضغط Execute يتم حذف النسخة القديمة بالكامل (الواجهة + المهام الخلفية) وتشغيل نسخة جديدة نظيفة فوراً، وستظهر لك رسالة: **«تم إعادة التشغيل ✅»**.
+> 💡 **Note:** The script is designed to handle repeated execution. Running it again removes the previous interface and background tasks before starting a fresh instance. A restart notification should appear.
 
-### الطريقة الثانية: نسخ الكود كاملاً (Offline Standalone)
-- افتح ملف `bundle.lua` الموجود في هذا المستودع.
-- انسخ محتوى الملف بالكامل والصقه في خانة Delta واضغط **Execute**.
+### Method 2: Copy the Complete Script (Offline Standalone)
 
-> ستظهر لك فوراً على شاشة الجوال **أيقونة دائرية حمراء عليها رمز التفاحة 🍎** بمقاس 52×52 يمكنك سحبها بإصبعك لأي مكان على الشاشة (لن تخرج عن حدود الشاشة أبداً)، وبالضغط عليها تُفتح واجهة السكربت وتُغلق بكل سلاسة، ويمكن سحب النافذة نفسها من شريط العنوان باللمس.
+- Open `bundle.lua` in this repository.
+- Copy the entire file into Delta and select **Execute**.
 
-### الطريقة الثالثة: التشغيل النمطي (اختياري للمطورين)
+> A floating red circular icon with an apple symbol 🍎 should appear on your phone. It is 52×52 pixels and can be dragged around the screen. Tap it to show or hide the interface. The window can also be dragged using its title bar.
+
+### Method 3: Modular Loader (Optional)
+
 ```lua
 loadstring(game:HttpGet("https://raw.githubusercontent.com/slam27893-del/Script/main/main.lua"))()
 ```
-يقوم بتحميل ملفات `src/**` منفصلة، وإذا فشل أي ملف يرجع تلقائياً إلى `bundle.lua`.
+
+This method loads the files in `src/**` separately. If a module cannot be loaded, it falls back to `bundle.lua`.
 
 ---
 
-## 🆕 تحديث واجهة الجوال لمنفذ Delta (الإصدار 2.0)
+## 🆕 Delta Mobile Interface Update (Version 2.0)
 
-تم تنفيذ الإصلاحات التالية لضمان عمل الواجهة 100% على جوالات الأندرويد والآيفون:
+The following interface changes are included for Android and iOS devices:
 
-| الإصلاح | التفاصيل |
+| Change | Details |
 | :--- | :--- |
-| 🧠 **حقن الواجهة بأمان** | يتم استخدام `gethui()` كخيار **أول** لحقن واجهة ScreenGui، ومع فشله أو حظره يتم الانتقال تلقائياً إلى `CoreGui` ثم إلى `Players.LocalPlayer.PlayerGui` كخيار أخير آمن 100% — لذلك لا تظهر أخطاء حظر CoreGui على جوالات الأندرويد. |
-| 🥇 **الظهور فوق أزرار اللعبة** | تم ضبط `DisplayOrder = 999999` و `IgnoreGuiInset = true` على الواجهة، وأصبح الزر العائم بـ `ZIndex = 1000` — الواجهة الآن تظهر دائماً فوق أزرار اللعبة وأي واجهة أخرى. |
-| 📱 **حجم متجاوب مع الجوال** | النافذة الرئيسية بعرض **440×285** مع تصغير تلقائي ذكي على الشاشات الصغيرة، والأيقونة العائمة **52×52** قابلة للسحب باللمس (مع منع فتح/إغلاق الواجهة أثناء السحب بالخطأ). |
-| 🔄 **إزالة قفل إعادة التشغيل** | لا يوجد أي قفل يمنع التشغيل أكثر من مرة: عند الضغط على **Execute** مرة أخرى يتم حذف النسخة القديمة (الواجهة + المهام الخلفية + الاتصالات) وتشغيل نسخة جديدة فوراً. |
+| 🧠 **Safer GUI parenting** | Uses `gethui()` as the first option for parenting the `ScreenGui`. If unavailable or blocked, it falls back to `CoreGui`, then to `Players.LocalPlayer.PlayerGui`. |
+| 🥇 **Display above game buttons** | Sets `DisplayOrder = 999999` and `IgnoreGuiInset = true`; the floating button uses `ZIndex = 1000`. |
+| 📱 **Responsive mobile sizing** | The main window is 440×285 with automatic scaling for smaller screens. The 52×52 floating icon supports touch dragging. |
+| 🔄 **Repeated execution handling** | Running the script again removes the previous interface, background tasks, and connections before starting a new instance. |
 
-> ملاحظة تقنية: كل النسخ (`bundle.lua` والملفات النمطية `src/**`) خالية من أخطاء الـ Syntax، وتم اختبارها فعلياً في بيئة محاكاة لواجهات Roblox (تشغيل مزدوج + محاكاة لمس السحب + محاكاة حظر CoreGui) ونجحت جميع الاختبارات بدون أي خطأ تشغيلي.
+> Technical note: The repository includes both the standalone `bundle.lua` and modular files under `src/**`. The original project documentation reports syntax checks and interface simulations; this translation does not independently verify runtime compatibility with Roblox or any executor.
 
 ---
 
-## 🎯 استراتيجية الصيد الذكية: الحساب الثانوي + الحساب الأساسي
+## 🎯 Secondary Account and Main Account Workflow
 
-للحصول على أفضل تجربة بدون تعريض حسابك الأساسي للخطر، اتبع هذه الاستراتيجية المعتمدة لدى صائدي الفواكه:
+Using a separate account for scanning may help keep your primary account out of the scanning process, but it does **not** make script use risk-free or prevent account enforcement.
 
-```
-[ هاتف قديم أو محاكي كمبيوتر ]                        [ جهازك الأساسي للعب ]
-             ⬇                                                 ⬇
-    حساب ثانوي (Alt Account)                          حسابك الرئيسي (Main Account)
-             ⬇                                                 ⬇
-تشغيل السكربت + تفعيل Auto Hop                    مفتوح في السيرفر الرئيسي يلعب بطمأنينة
-             ⬇                                                 ⬇
-    السكربت يفحص السيرفرات                                       ⬇
-             ⬇                                                 ⬇
-تم العثور على Kitsune أو Mirage! 🚨                             ⬇
-             ⬇                                                 ⬇
-السكربت يوقف التنقل ويرسل للديسكورد 📡  ===========>  يصلك إشعار بالديسكورد بالـ JobId
-             ⬇                                                 ⬇
-الحساب الثانوي يقف لحجز مكان بالسيرفر              تدخل بنفس السيرفر وتأخذ الفاكهة بأمان! 🏆
+```text
+[ Secondary device or emulator ]                 [ Main gaming device ]
+             |                                                |
+     Secondary account                                 Main account
+             |                                                |
+   Scan servers with Auto Hop                       Play normally
+             |                                                |
+    A target is detected                                      |
+             |                                                |
+   Stop hopping and send a Discord alert with the JobId       |
+             |                                                |
+   Keep the server available                      Join the same server if appropriate
 ```
 
-### كيف يدخل حسابك الأساسي للسيرفر فوراً؟
-عندما يصلك إشعار بالديسكورد أو تنسخ الكود من السكربت، ستجد كوداً مثل:
+### Joining a Specific Server
+
+A notification or the copied join code may contain a server identifier. The original documentation shows an example similar to:
+
 ```lua
-game:GetService("TeleportService"):TeleportToPlaceInstance(7449423635, "معرف_السيرفر_JOBID", game.Players.LocalPlayer)
+game:GetService("TeleportService"):TeleportToPlaceInstance(7449423635, "SERVER_JOBID", game.Players.LocalPlayer)
 ```
-نفذ هذا السطر فقط في منفذ حسابك الأساسي أو اضغط على رابط التطبيق المباشر (Mobile Deep Link) لينقلك فوراً لنفس السيرفر مع الفاكهة!
+
+Use of third-party executors or scripts may violate Roblox rules and can put an account at risk. Do not treat this example as a guarantee of safe access.
 
 ---
 
-## 📂 هيكلية ملفات المستودع (Clean Modular Architecture)
-
-تم تنظيم المشروع بدقة ليكون سهل القراءة والتطوير عند صدور تحديثات للعبة:
+## 📂 Repository Structure
 
 ```text
 slam27893-del/Script/
-├── bundle.lua               # الملف الشامل الكامل (Single File) الجاهز للتشغيل في Delta
-├── main.lua                 # نقطة الدخول الرئيسية والمحمل النمطي
-├── README.md                # دليل الاستخدام والتثبيت بالعربية
+├── bundle.lua               # Complete standalone script for Delta
+├── main.lua                 # Main entry point and modular loader
+├── README.md                # Project documentation
 └── src/
-    ├── config.lua           # الإعدادات: روابط الويب هوك، الفلاتر، التأخير، الخيارات
+    ├── config.lua           # Webhook, filters, delays, and other settings
     ├── core/
-    │   ├── constants.lua    # جداول اللعبة: أسعار وأسماء كل الفواكه، البوسات، معرفات الأماكن
-    │   └── utils.lua        # دوال الدعم: طلبات الـ HTTP لـ Delta، الحافظة، السحب باللمس، الإشعارات
+    │   ├── constants.lua    # Fruit and boss data, prices, and place IDs
+    │   └── utils.lua        # HTTP requests, clipboard, touch dragging, and notifications
     └── modules/
-        ├── detector.lua     # محرك الفحص: كاشف الفواكه، البوسات، الميراج، اكتمال القمر، بائع السيوف
-        ├── hop.lua          # محرك التنقل بين السيرفرات ومكافحة التكرار (Anti-Repeat)
-        ├── notifier.lua     # نظام إرسال رسائل الديسكورد الغنية والإشعارات الصوتية
-        └── ui.lua           # واجهة المستخدم اللمسية المستوحاة من Redz Hub
+        ├── detector.lua     # Fruit, boss, Mirage, Full Moon, and sword dealer detection
+        ├── hop.lua          # Server hopping and repeat prevention
+        ├── notifier.lua     # Discord embeds and in-game notifications
+        └── ui.lua           # Touch-friendly user interface
 ```
 
 ---
 
-## ⚙️ تخصيص الإعدادات (Config Options)
+## ⚙️ Configuration Options
 
-في ملف `src/config.lua` يمكنك ضبط الخيارات التالية:
+Edit `src/config.lua` to configure the following options:
 
-| المتغير | القيمة الافتراضية | الشرح |
+| Setting | Default | Description |
 | :--- | :---: | :--- |
-| `WebhookURL` | `""` | رابط ديسكورد ويب هوك الخاص بك |
-| `WebhookEnabled` | `false` | تفعيل إرسال التنبيهات للديسكورد (يتفعل تلقائياً عند وضع الرابط) |
-| `FruitFilter` | `"RareOnly"` | نوع الفحص: `"RareOnly"` (ميثيكال وليجندري) أو `"All"` (كل الفواكه) |
-| `MinFruitRarity` | `4` | الحد الأدنى لندرة الفاكهة (4 = Legendary & Mythical) |
-| `DetectEliteBosses` | `true` | كشف بوسات الإيليت (Urban, Deandre, Diablo) في Sea 3 |
-| `DetectRaidBosses` | `true` | كشف بوسات الريد (rip_indra, Dough King, Darkbeard..) |
-| `DetectMirageIsland` | `false` | كشف جزيرة الميراج (معطل افتراضياً لتسريع الفحص) |
-| `DetectFullMoon` | `false` | كشف اكتمال القمر 100% (معطل افتراضياً لتسريع الفحص) |
-| `DetectSwordDealer` | `true` | كشف بائع السيوف الأسطورية في Sea 2 |
-| `AutoHop` | `false` | تشغيل التنقل التلقائي بين السيرفرات |
-| `HopDelay` | `5` | الثواني المقضية في فحص السيرفر قبل الانتقال للسيرفر التالي |
-| `AutoStayOnFind` | `true` | إيقاف التنقل التلقائي فوراً عند العثور على هدف نادر |
-| `AutoTeleport` | `false` | سحب شخصيتك فوراً لموقع الفاكهة/البوس داخل السيرفر |
+| `WebhookURL` | `""` | Your Discord Webhook URL |
+| `WebhookEnabled` | `false` | Enable Discord notifications (may be enabled automatically when a URL is entered) |
+| `FruitFilter` | `"RareOnly"` | Detection mode: `"RareOnly"` or `"All"` |
+| `MinFruitRarity` | `4` | Minimum fruit rarity (4 = Legendary and Mythical) |
+| `DetectEliteBosses` | `true` | Detect Elite Bosses (Urban, Deandre, Diablo) in Sea 3 |
+| `DetectRaidBosses` | `true` | Detect raid bosses (rip_indra, Dough King, Darkbeard, etc.) |
+| `DetectMirageIsland` | `false` | Detect Mirage Island (disabled by default to reduce scanning overhead) |
+| `DetectFullMoon` | `false` | Detect 100% Full Moon (disabled by default to reduce scanning overhead) |
+| `DetectSwordDealer` | `true` | Detect the Legendary Sword Dealer in Sea 2 |
+| `AutoHop` | `false` | Automatically hop between servers |
+| `HopDelay` | `5` | Seconds to scan a server before moving to the next one |
+| `AutoStayOnFind` | `true` | Stop hopping immediately when a rare target is found |
+| `AutoTeleport` | `false` | Teleport directly to a fruit or boss inside the server |
 
 ---
 
-## 🛠️ التوافق مع المنفذات (Executors Compatibility)
+## 🛠️ Executor Compatibility
 
-- ✅ **Delta Executor (Mobile Android / iOS):** مدعوم بالكامل ومجرّب (مع معالجة اللمس والأزرار).
-- ✅ **Fluxus Mobile:** مدعوم.
-- ✅ **Codex Mobile:** مدعوم.
-- ✅ **Wave / Synapse Z / Solara (PC):** مدعوم بالكامل.
+The original README lists the following executors as supported. Compatibility may change with Roblox updates and executor changes; this has not been independently tested as part of the translation.
+
+- Delta Executor (Mobile Android / iOS)
+- Fluxus Mobile
+- Codex Mobile
+- Wave / Synapse Z / Solara (PC)
 
 ---
 
-## 📜 الترخيص (License)
-هذا المشروع مخصص للأغراض التعليمية واستكشاف برمجة ألعاب روبلوكس ولغة Luau.
-استخدمه على مسؤوليتك الشخصية مع الالتزام بقواعد اللعب العادل.
+## 📜 License
+
+This project is intended for educational purposes and for exploring Roblox game scripting and the Luau language. Use it at your own risk and follow fair-play rules.

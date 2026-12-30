@@ -267,7 +267,7 @@ local function Start()
         ENV[GLOBAL_SESSION_KEY] = Session
         Session.Hop = Hop
 
-        Utils.Notify("Delta Blox Fruits", "تم تحميل الوحدات النمطية بنجاح!", 3)
+        Utils.Notify("Delta Blox Fruits", "Modules loaded successfully!", 3)
         local uiInstance = UI.Create(Config, Constants, Utils, Detector, Hop, Notifier)
         if not uiInstance then
             warn("[MainLoader] UI failed to initialize, falling back to bundle.lua...")
@@ -288,7 +288,7 @@ local function Start()
         end)
 
         if wasRestart then
-            Utils.Notify("تم إعادة التشغيل ✅", "تم حذف النسخة القديمة وتشغيل نسخة جديدة بنجاح.", 4)
+            Utils.Notify("Restarted successfully ✅", "The previous instance was removed and a fresh instance was started successfully.", 4)
         end
         print("[MainLoader] Modular initialization complete.")
     else
