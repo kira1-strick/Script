@@ -1,81 +1,55 @@
 --[[
     ===================================================================
-    🔥 REDZ STYLE BLOX FRUITS FINDER & SERVER HOPPER (DELTA MOBILE) 🔥
+    REDZ STYLE BLOX FRUITS FINDER & SERVER HOPPER (DELTA MOBILE v2.3)
     ===================================================================
+    - Auto-bundled from src/** so standalone & modular versions match 100%
     - Target Executor: Delta Mobile (Android / iOS) & PC Compatible
-    - Version: 2.0 (Delta Mobile UI Patch)
-    - Features:
-      * Server Hop Finder (Roblox Public Servers API)
-      * Spawned Fruits Detector (All / Rare / Mythical)
-      * Boss & Elite Bosses Detector (Urban, Deandre, Diablo, Raids)
-      * Mirage Island & Full Moon 100% Detectors
-      * Discord Webhook Integration with Rich Embeds & Join Scripts
-      * Direct Join Script Generator & Mobile Deep Link
-      * Touch-Optimized Redz Hub UI with Draggable Floating Button
-    -------------------------------------------------------------------
-    DELTA MOBILE UI PATCH (v2):
-      * gethui() is used FIRST for the ScreenGui, with an automatic safe
-        fallback chain (gethui -> CoreGui -> PlayerGui) so Android builds
-        that block CoreGui injection never throw errors.
-      * ScreenGui.DisplayOrder = 999999 & IgnoreGuiInset = true so the UI
-        always draws ABOVE the in-game mobile buttons.
-      * Responsive window 440x285 (auto-fit on tiny screens) and a
-        draggable 52x52 floating apple button with ZIndex = 1000.
-      * NO restart lock: re-pressing Execute deletes the old instance
-        (GUI + threads + connections) and boots a brand new one.
-    ===================================================================
+    - Patch v2.2:
+      * Exact-first + gated substring fruit matching (no Door/IceCastle/non-fruit hits)
+      * Fruit attribute check (OriginalName/FruitName) & no Vector3(0,0,0) void TP
+      * Boss Sea check, [Lv. ...] suffix stripping, rip_indra True Form, min 1% HP alive
+      * Mirage/Kitsune Island TP card (Instance + Distance), BoolValue Full Moon fix
+      * Strict Sea 2 Legendary Sword Dealer detection
+      * Multitouch-safe dragging (activeInput + UserInputService.InputEnded)
+      * Strict Discord Webhook URL validation + HTTP StatusCode (200..299) check
+      * Hopper URL-encoded cursor, HTTP 429 backoff, TTL cache, tracked retryThread
+      * 3-state Fruit Filter cycler, non-blocking Scan Now, live TP, Clear Cache & Unload
+      * Auto-starts AutoHop if Config.AutoHop == true + Session.Alive guard post-scan
+    - Patch v2.3:
+      * Bug 1: sortOrder=Asc + excludeFullGames=true, 7-page cap, Min=2/Max=9, shuffled pool
+      * Bug 3: Persist/load UI settings in DeltaBlox_Config.json + Reset Saved Config button
+      * Bug 4: In-memory serverPool (45s TTL), Retry-After + 6s/12s/20s 429 backoff, HopDelay=8s
+      * Note: queue_on_teleport intentionally omitted (place in Delta Auto Execute)
 ]]
 
 -----------------------------------------------------------------------
 -- SECTION 0: RE-EXECUTION HANDLING (DELTA MOBILE RESTART SAFE)
---   There is NO "script already running" lock anymore.
---   Pressing Execute again:
---     1) Shuts the previous instance down (threads cancelled, connections
---        disconnected, old ScreenGui destroyed from every GUI parent).
---     2) Starts a brand new instance immediately.
 -----------------------------------------------------------------------
 local GLOBAL_SESSION_KEY = "__DeltaBloxFruitsFinderSession"
 local GUI_NAME = "DeltaBloxFruitsFinder"
 
--- Returns the executor environment table (getgenv() / _G) safely
 local function getExecutorEnv()
     if type(getgenv) == "function" then
         local ok, env = pcall(getgenv)
-        if ok and type(env) == "table" then
-            return env
-        end
+        if ok and type(env) == "table" then return env end
     end
-    if type(_G) == "table" then
-        return _G
-    end
+    if type(_G) == "table" then return _G end
     return {}
 end
 
 local ENV = getExecutorEnv()
 
--- True only when the value is a real Roblox Instance
 local function isInstance(value)
-    if value == nil then
-        return false
-    end
-    local ok, name = pcall(function()
-        return value.Name
-    end)
+    if value == nil then return false end
+    local ok, name = pcall(function() return value.Name end)
     return ok and type(name) == "string"
 end
 
--- Candidate ScreenGui parents ordered by Delta-mobile safety:
---   1) gethui()  -> executor hidden UI, never protected (best on Android)
---   2) CoreGui   -> blocked on some Android / Delta builds
---   3) PlayerGui -> 100% allowed, always works as a safe fallback
 local function getGuiParents()
     local parents = {}
     local seen = {}
-
     local function add(obj)
-        if obj == nil or seen[obj] then
-            return
-        end
+        if obj == nil or seen[obj] then return end
         seen[obj] = true
         if isInstance(obj) and type(obj.FindFirstChild) == "function" then
             parents[#parents + 1] = obj
@@ -84,63 +58,42 @@ local function getGuiParents()
 
     if type(gethui) == "function" then
         local ok, hidden = pcall(gethui)
-        if ok then
-            add(hidden)
-        end
+        if ok then add(hidden) end
     end
 
-    local okCore, coreGui = pcall(function()
-        return game:GetService("CoreGui")
-    end)
-    if okCore then
-        add(coreGui)
-    end
+    local okCore, coreGui = pcall(function() return game:GetService("CoreGui") end)
+    if okCore then add(coreGui) end
 
     local okPlayer, playerGui = pcall(function()
-        local localPlayer = game:GetService("Players").LocalPlayer
-        if not localPlayer then
-            return nil
-        end
-        local pg = localPlayer:FindFirstChild("PlayerGui")
-        if not pg then
-            pg = localPlayer:WaitForChild("PlayerGui", 10)
-        end
-        return pg
+        local lp = game:GetService("Players").LocalPlayer
+        if not lp then return nil end
+        return lp:FindFirstChild("PlayerGui") or lp:WaitForChild("PlayerGui", 10)
     end)
-    if okPlayer then
-        add(playerGui)
-    end
+    if okPlayer then add(playerGui) end
 
     return parents
 end
 
--- Destroys every leftover copy of this script's GUI (recursive, all parents)
 local function destroyOldGuis()
-    local removed = 0
     for _, parent in ipairs(getGuiParents()) do
         local guard = 0
         local target = parent:FindFirstChild(GUI_NAME, true)
         while target and guard < 8 do
             guard = guard + 1
-            pcall(function()
-                target:Destroy()
-            end)
-            removed = removed + 1
+            pcall(function() target:Destroy() end)
             target = parent:FindFirstChild(GUI_NAME, true)
         end
 
+        local floatGuard = 0
         local floatLeftover = parent:FindFirstChild("DeltaFloatBtn", true)
-        if floatLeftover then
-            pcall(function()
-                floatLeftover:Destroy()
-            end)
-            removed = removed + 1
+        while floatLeftover and floatGuard < 8 do
+            floatGuard = floatGuard + 1
+            pcall(function() floatLeftover:Destroy() end)
+            floatLeftover = parent:FindFirstChild("DeltaFloatBtn", true)
         end
     end
-    return removed
 end
 
--- Session object: every thread / connection of this run is registered here
 local Session = {
     Kind = "bundle",
     GuiName = GUI_NAME,
@@ -167,12 +120,9 @@ function Session.TrackConnection(connection)
     return connection
 end
 
--- task.spawn replacement that stops itself when the session is dead
 function Session.Spawn(fn, arg1, arg2)
     local thread = task.spawn(function()
-        if not Session.Alive then
-            return
-        end
+        if not Session.Alive then return end
         local ok, err = pcall(fn, arg1, arg2)
         if not ok then
             warn("[DeltaBlox] Thread error: " .. tostring(err))
@@ -182,13 +132,10 @@ function Session.Spawn(fn, arg1, arg2)
 end
 
 function Session.Destroy()
-    if Session.Cleaned then
-        return
-    end
+    if Session.Cleaned then return end
     Session.Cleaned = true
     Session.Alive = false
 
-    -- 1) stop background loops (auto hop, scans, webhooks...)
     for _, thread in ipairs(Session.Threads) do
         pcall(function()
             if coroutine.status(thread) ~= "dead" then
@@ -196,37 +143,37 @@ function Session.Destroy()
             end
         end)
     end
-    Session.Threads = {}
+    table.clear(Session.Threads)
 
-    -- 2) disconnect event listeners
     for _, connection in ipairs(Session.Connections) do
-        pcall(function()
-            connection:Disconnect()
-        end)
+        pcall(function() connection:Disconnect() end)
     end
-    Session.Connections = {}
+    table.clear(Session.Connections)
 
-    -- 3) stop the hopper of the previous run
-    if Session.Hop and type(Session.Hop.StopAutoHop) == "function" then
-        pcall(Session.Hop.StopAutoHop)
+    if Session.Hop then
+        if type(Session.Hop.Destroy) == "function" then
+            pcall(Session.Hop.Destroy)
+        elseif type(Session.Hop.StopAutoHop) == "function" then
+            pcall(Session.Hop.StopAutoHop)
+        end
     end
 
-    -- 4) remove the previous user interface
     if Session.UI and type(Session.UI.Destroy) == "function" then
         pcall(Session.UI.Destroy, Session.UI)
     end
     if Session.ScreenGui then
-        pcall(function()
-            Session.ScreenGui:Destroy()
-        end)
+        pcall(function() Session.ScreenGui:Destroy() end)
     end
     Session.ScreenGui = nil
 
+    if ENV[GLOBAL_SESSION_KEY] == Session then
+        ENV[GLOBAL_SESSION_KEY] = nil
+    end
+
     destroyOldGuis()
-    print("[DeltaBlox] Previous instance shut down cleanly (re-execution safe).")
+    print("[DeltaBlox] Previous instance shut down cleanly.")
 end
 
--- Shut down the previous instance (bundle OR modular) before booting this one
 local WAS_RESTART = false
 local previousSession = ENV[GLOBAL_SESSION_KEY]
 if type(previousSession) == "table" then
@@ -235,7 +182,9 @@ if type(previousSession) == "table" then
         if type(previousSession.Destroy) == "function" then
             previousSession.Destroy(previousSession)
         else
-            if type(previousSession.StopAutoHop) == "function" then
+            if type(previousSession.Hop) == "table" and type(previousSession.Hop.Destroy) == "function" then
+                previousSession.Hop.Destroy()
+            elseif type(previousSession.StopAutoHop) == "function" then
                 previousSession.StopAutoHop()
             end
             if type(previousSession.Threads) == "table" then
@@ -245,46 +194,32 @@ if type(previousSession) == "table" then
             end
             if type(previousSession.Connections) == "table" then
                 for _, connection in ipairs(previousSession.Connections) do
-                    pcall(function()
-                        connection:Disconnect()
-                    end)
+                    pcall(function() connection:Disconnect() end)
                 end
             end
             if previousSession.ScreenGui then
-                pcall(function()
-                    previousSession.ScreenGui:Destroy()
-                end)
+                pcall(function() previousSession.ScreenGui:Destroy() end)
             end
         end
     end)
 end
 
--- Always clean leftovers of older versions of this script (older builds had
--- no session object at all, so their GUI could still be alive)
 destroyOldGuis()
-
--- Register this brand new session (no lock is ever used)
 ENV[GLOBAL_SESSION_KEY] = Session
-ENV.DeltaBloxFruitsFinderLoaded = true -- kept only as an info flag, never blocks
-
-local HttpService = game:GetService("HttpService")
-local StarterGui = game:GetService("StarterGui")
-local UserInputService = game:GetService("UserInputService")
-local SoundService = game:GetService("SoundService")
-local Workspace = game:GetService("Workspace")
-local Lighting = game:GetService("Lighting")
-local Players = game:GetService("Players")
-local TeleportService = game:GetService("TeleportService")
-
--- CoreGui is fetched inside a pcall: some Android / Delta builds block it
-local CoreGui = nil
-pcall(function()
-    CoreGui = game:GetService("CoreGui")
-end)
+ENV.DeltaBloxFruitsFinderLoaded = true
 
 -----------------------------------------------------------------------
--- SECTION 1: CONSTANTS & DATABASE
+-- SECTION 1..7: MODULES (CLOSURE-SCOPED, ZERO DRIFT)
 -----------------------------------------------------------------------
+local Constants = (function()
+-- src/core/constants.lua
+--[[
+    Blox Fruits Constants & Database (v2.2 - Updated Dec 2026)
+    Reflects Update 28-30 fruit reworks/renames (Blade, Eagle, Creation,
+    Lightning, Tiger, Magnet), updated prices/rarities, renamed LSD swords
+    (Saishi, Oroshi, Shizu), and Sea 1-3 boss additions/renames.
+]]
+
 local Constants = {}
 
 Constants.PlaceIds = {
@@ -324,79 +259,103 @@ Constants.RarityColors = {
 }
 
 Constants.SpecialColors = {
-    Mirage = 0x00FFFF,   -- Cyan
-    FullMoon = 0xF1C40F, -- Golden Yellow
-    Boss = 0xE74C3C,     -- Red
-    Elite = 0xFF007F,    -- Deep Pink
+    Mirage = 0x00FFFF,      -- Cyan
+    Kitsune = 0x4FC3F7,     -- Light Azure
+    FullMoon = 0xF1C40F,    -- Golden Yellow
+    Boss = 0xE74C3C,        -- Red
+    Elite = 0xFF007F,       -- Deep Pink
     SwordDealer = 0x1ABC9C, -- Teal
 }
 
+-- All 42 available Blox Fruits (verified Dec 2026)
 Constants.Fruits = {
-    -- Mythical (5)
+    -- Mythical (5) - 14 fruits
+    ["Dragon"] = { Rarity = 5, Price = 15000000, English = "Dragon" },
+    ["Control"] = { Rarity = 5, Price = 9000000, English = "Control" },
     ["Kitsune"] = { Rarity = 5, Price = 8000000, English = "Kitsune" },
-    ["Dragon"] = { Rarity = 5, Price = 5000000, English = "Dragon" },
-    ["Leopard"] = { Rarity = 5, Price = 5000000, English = "Leopard" },
+    ["Magnet"] = { Rarity = 5, Price = 6000000, English = "Magnet" },
+    ["Venom"] = { Rarity = 5, Price = 6000000, English = "Venom" },
+    ["Tiger"] = { Rarity = 5, Price = 5000000, English = "Tiger" },
     ["Yeti"] = { Rarity = 5, Price = 5000000, English = "Yeti" },
-    ["Gas"] = { Rarity = 5, Price = 4200000, English = "Gas" },
-    ["T-Rex"] = { Rarity = 5, Price = 2700000, English = "T-Rex" },
-    ["Mammoth"] = { Rarity = 5, Price = 2700000, English = "Mammoth" },
-    ["Dough"] = { Rarity = 5, Price = 2800000, English = "Dough" },
-    ["Shadow"] = { Rarity = 5, Price = 2900000, English = "Shadow" },
-    ["Venom"] = { Rarity = 5, Price = 3000000, English = "Venom" },
-    ["Control"] = { Rarity = 5, Price = 3200000, English = "Control" },
     ["Spirit"] = { Rarity = 5, Price = 3400000, English = "Spirit" },
+    ["Gas"] = { Rarity = 5, Price = 3200000, English = "Gas" },
+    ["Shadow"] = { Rarity = 5, Price = 2900000, English = "Shadow" },
+    ["Dough"] = { Rarity = 5, Price = 2800000, English = "Dough" },
+    ["Mammoth"] = { Rarity = 5, Price = 2700000, English = "Mammoth" },
+    ["T-Rex"] = { Rarity = 5, Price = 2700000, English = "T-Rex" },
     ["Gravity"] = { Rarity = 5, Price = 2500000, English = "Gravity" },
 
-    -- Legendary (4)
+    -- Legendary (4) - 11 fruits
     ["Blizzard"] = { Rarity = 4, Price = 2400000, English = "Blizzard" },
     ["Pain"] = { Rarity = 4, Price = 2300000, English = "Pain" },
-    ["Sound"] = { Rarity = 4, Price = 1700000, English = "Sound" },
-    ["Phoenix"] = { Rarity = 4, Price = 1800000, English = "Phoenix" },
+    ["Lightning"] = { Rarity = 4, Price = 2100000, English = "Lightning" },
     ["Portal"] = { Rarity = 4, Price = 1900000, English = "Portal" },
-    ["Rumble"] = { Rarity = 4, Price = 2100000, English = "Rumble" },
+    ["Phoenix"] = { Rarity = 4, Price = 1800000, English = "Phoenix" },
+    ["Sound"] = { Rarity = 4, Price = 1700000, English = "Sound" },
     ["Spider"] = { Rarity = 4, Price = 1500000, English = "Spider" },
+    ["Creation"] = { Rarity = 4, Price = 1400000, English = "Creation" },
     ["Love"] = { Rarity = 4, Price = 1300000, English = "Love" },
     ["Buddha"] = { Rarity = 4, Price = 1200000, English = "Buddha" },
     ["Quake"] = { Rarity = 4, Price = 1000000, English = "Quake" },
-    ["Magma"] = { Rarity = 4, Price = 850000, English = "Magma" },
 
-    -- Rare (3)
+    -- Rare (3) - 4 fruits
+    ["Magma"] = { Rarity = 3, Price = 960000, English = "Magma" },
     ["Ghost"] = { Rarity = 3, Price = 940000, English = "Ghost" },
-    ["Barrier"] = { Rarity = 3, Price = 800000, English = "Barrier" },
     ["Rubber"] = { Rarity = 3, Price = 750000, English = "Rubber" },
     ["Light"] = { Rarity = 3, Price = 650000, English = "Light" },
-    ["Diamond"] = { Rarity = 3, Price = 600000, English = "Diamond" },
 
-    -- Uncommon (2)
+    -- Uncommon (2) - 6 fruits
+    ["Diamond"] = { Rarity = 2, Price = 600000, English = "Diamond" },
+    ["Eagle"] = { Rarity = 2, Price = 550000, English = "Eagle" },
     ["Dark"] = { Rarity = 2, Price = 500000, English = "Dark" },
     ["Sand"] = { Rarity = 2, Price = 420000, English = "Sand" },
     ["Ice"] = { Rarity = 2, Price = 350000, English = "Ice" },
-    ["Falcon"] = { Rarity = 2, Price = 300000, English = "Falcon" },
     ["Flame"] = { Rarity = 2, Price = 250000, English = "Flame" },
-    ["Spike"] = { Rarity = 2, Price = 180000, English = "Spike" },
 
-    -- Common (1)
+    -- Common (1) - 7 fruits
+    ["Spike"] = { Rarity = 1, Price = 180000, English = "Spike" },
     ["Smoke"] = { Rarity = 1, Price = 100000, English = "Smoke" },
     ["Bomb"] = { Rarity = 1, Price = 80000, English = "Bomb" },
     ["Spring"] = { Rarity = 1, Price = 60000, English = "Spring" },
-    ["Chop"] = { Rarity = 1, Price = 30000, English = "Chop" },
+    ["Blade"] = { Rarity = 1, Price = 30000, English = "Blade" },
     ["Spin"] = { Rarity = 1, Price = 7500, English = "Spin" },
     ["Rocket"] = { Rarity = 1, Price = 5000, English = "Rocket" },
 }
 
+-- Normalized (lowercase, no spaces/punctuation) alias mapping for legacy workspace names
+Constants.FruitAliases = {
+    ["chop"] = "Blade",
+    ["falcon"] = "Eagle",
+    ["barrier"] = "Creation",
+    ["rumble"] = "Lightning",
+    ["leopard"] = "Tiger",
+    ["eastdragon"] = "Dragon",
+    ["westdragon"] = "Dragon",
+    ["dragoneast"] = "Dragon",
+    ["dragonwest"] = "Dragon",
+    ["trex"] = "T-Rex",
+    ["door"] = "Portal",
+    ["kilo"] = "Rocket",
+}
+
+-- Elite Pirates (Sea 3)
 Constants.EliteBosses = {
     ["Urban"] = { Sea = 3, Title = "Urban the Elite Pirate", English = "Urban" },
     ["Deandre"] = { Sea = 3, Title = "Deandre the Elite Pirate", English = "Deandre" },
     ["Diablo"] = { Sea = 3, Title = "Diablo the Elite Pirate", English = "Diablo" },
 }
 
+-- Special / Raid / Island Bosses (includes legacy + renamed names through Update 30/31)
 Constants.SpecialBosses = {
     -- Sea 3
     ["rip_indra"] = { Sea = 3, Tier = "Raid", English = "rip_indra" },
     ["rip_indra (True Form)"] = { Sea = 3, Tier = "Raid", English = "rip_indra (True Form)" },
+    ["rip_indra True Form"] = { Sea = 3, Tier = "Raid", English = "rip_indra True Form" },
     ["Dough King"] = { Sea = 3, Tier = "Raid", English = "Dough King" },
+    ["Tyrant of the Skies"] = { Sea = 3, Tier = "Raid", English = "Tyrant of the Skies" },
     ["Cake Prince"] = { Sea = 3, Tier = "Special", English = "Cake Prince" },
     ["Soul Reaper"] = { Sea = 3, Tier = "Special", English = "Soul Reaper" },
+    ["Heaven's Guardian"] = { Sea = 3, Tier = "Boss", English = "Heaven's Guardian" },
     ["Cake Queen"] = { Sea = 3, Tier = "Boss", English = "Cake Queen" },
     ["Beautiful Pirate"] = { Sea = 3, Tier = "Boss", English = "Beautiful Pirate" },
     ["Captain Elephant"] = { Sea = 3, Tier = "Boss", English = "Captain Elephant" },
@@ -406,78 +365,92 @@ Constants.SpecialBosses = {
 
     -- Sea 2
     ["Darkbeard"] = { Sea = 2, Tier = "Raid", English = "Darkbeard" },
-    ["Cursed Captain"] = { Sea = 2, Tier = "Special", English = "Cursed Captain" },
     ["Order"] = { Sea = 2, Tier = "Raid", English = "Order" },
+    ["Cursed Captain"] = { Sea = 2, Tier = "Special", English = "Cursed Captain" },
     ["Don Swan"] = { Sea = 2, Tier = "Boss", English = "Don Swan" },
     ["Tide Keeper"] = { Sea = 2, Tier = "Boss", English = "Tide Keeper" },
     ["Awakened Ice Admiral"] = { Sea = 2, Tier = "Boss", English = "Awakened Ice Admiral" },
     ["Smoke Admiral"] = { Sea = 2, Tier = "Boss", English = "Smoke Admiral" },
-    ["Fajita"] = { Sea = 2, Tier = "Boss", English = "Fajita" },
+    ["Orbitus"] = { Sea = 2, Tier = "Boss", English = "Orbitus" },
+    ["Fajita"] = { Sea = 2, Tier = "Boss", English = "Orbitus (legacy Fajita)" },
     ["Jeremy"] = { Sea = 2, Tier = "Boss", English = "Jeremy" },
     ["Diamond"] = { Sea = 2, Tier = "Boss", English = "Diamond" },
 
     -- Sea 1
+    ["Greybeard"] = { Sea = 1, Tier = "Raid", English = "Greybeard" },
     ["Saber Expert"] = { Sea = 1, Tier = "Special", English = "Saber Expert" },
     ["The Saw"] = { Sea = 1, Tier = "Special", English = "The Saw" },
-    ["Greybeard"] = { Sea = 1, Tier = "Raid", English = "Greybeard" },
     ["The Gorilla King"] = { Sea = 1, Tier = "Boss", English = "The Gorilla King" },
     ["Bobby"] = { Sea = 1, Tier = "Boss", English = "Bobby" },
     ["Yeti"] = { Sea = 1, Tier = "Boss", English = "Yeti" },
     ["Mob Leader"] = { Sea = 1, Tier = "Boss", English = "Mob Leader" },
     ["Vice Admiral"] = { Sea = 1, Tier = "Boss", English = "Vice Admiral" },
     ["Warden"] = { Sea = 1, Tier = "Boss", English = "Warden" },
-    ["Chief Warden"] = { Sea = 1, Tier = "Boss", English = "Chief Warden" },
-    ["Swan"] = { Sea = 1, Tier = "Boss", English = "Swan" },
-    ["Magma Admiral"] = { Sea = 1, Tier = "Boss", English = "Magma Admiral" },
+    ["Ice Admiral"] = { Sea = 1, Tier = "Boss", English = "Ice Admiral" },
+    ["Magma General"] = { Sea = 1, Tier = "Boss", English = "Magma General" },
+    ["Magma Admiral"] = { Sea = 1, Tier = "Boss", English = "Magma General (legacy Magma Admiral)" },
     ["Fishman Lord"] = { Sea = 1, Tier = "Boss", English = "Fishman Lord" },
-    ["Wysper"] = { Sea = 1, Tier = "Boss", English = "Wysper" },
-    ["Thunder God"] = { Sea = 1, Tier = "Boss", English = "Thunder God" },
+    ["Sky Warlord"] = { Sea = 1, Tier = "Boss", English = "Sky Warlord" },
+    ["Wysper"] = { Sea = 1, Tier = "Boss", English = "Sky Warlord (legacy Wysper)" },
+    ["Lightning God"] = { Sea = 1, Tier = "Boss", English = "Lightning God" },
+    ["Thunder God"] = { Sea = 1, Tier = "Boss", English = "Lightning God (legacy Thunder God)" },
     ["Cyborg"] = { Sea = 1, Tier = "Boss", English = "Cyborg" },
+    -- Note: Chief Warden & Swan were removed in Update 30 (kept out of default list)
 }
 
-Constants.FullMoonAssetIds = {
-    ["rbxassetid://9709149431"] = true,
-    ["rbxassetid://9709149052"] = true,
-    ["http://www.roblox.com/asset/?id=9709149431"] = true,
-    ["http://www.roblox.com/asset/?id=9709149052"] = true,
-    ["9709149431"] = true,
-    ["9709149052"] = true,
-}
+-- Verified Full Moon texture asset ID used by Blox Fruits Lighting.Sky.MoonTextureId
+Constants.VerifiedFullMoonId = "9709149431"
+-- Unverified alt ID retained from original repo (only used if Config.StrictFullMoon = false)
+Constants.LegacyFullMoonIds = { "9709149431", "9709149052" }
 
------------------------------------------------------------------------
--- SECTION 2: CONFIGURATION
------------------------------------------------------------------------
-local Config = {
-    WebhookURL = "",
-    WebhookEnabled = false,
-    FruitFilter = "RareOnly",
-    MinFruitRarity = 4, -- 4 = Legendary & Mythical
-    NotifyAllFruits = false,
+return Constants
+end)()
 
-    DetectBosses = true,
-    DetectEliteBosses = true,
-    DetectRaidBosses = true,
+local Utils = (function()
+-- src/core/utils.lua
+--[[
+    Blox Fruits Utils - Mobile / Delta Optimized (v2.3 Patched)
+    Handles HTTP requests, clipboard, multitouch-safe dragging, notifications,
+    audio, formatting helpers, viewport helper, and safe read-only CommF_ lookup.
+]]
 
-    DetectMirageIsland = false,
-    DetectFullMoon = false,
-    DetectSwordDealer = true,
+local HttpService = game:GetService("HttpService")
+local StarterGui = game:GetService("StarterGui")
+local UserInputService = game:GetService("UserInputService")
+local SoundService = game:GetService("SoundService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Players = game:GetService("Players")
 
-    AutoHop = false,
-    HopDelay = 5,
-    MaxServerPlayers = 11,
-    MinServerPlayers = 1,
-
-    AutoStayOnFind = true,
-    AutoTeleport = false,
-    SoundAlert = true,
-    NotifyInGame = true,
-}
-
------------------------------------------------------------------------
--- SECTION 3: UTILS (DELTA MOBILE OPTIMIZED)
------------------------------------------------------------------------
 local Utils = {}
 
+-- String Trim Helper
+function Utils.Trim(str)
+    if str == nil then return "" end
+    return (tostring(str):gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+-- Number Formatting with Thousands Commas (e.g., 15000000 -> "15,000,000")
+function Utils.FormatNumber(n)
+    local num = math.floor(tonumber(n) or 0)
+    local sign = num < 0 and "-" or ""
+    local s = tostring(math.abs(num))
+    local formatted = s:reverse():gsub("(%d%d%d)", "%1,"):reverse()
+    formatted = formatted:gsub("^,", "")
+    return sign .. formatted
+end
+
+-- Live MaxPlayers Helper (fallback 12)
+function Utils.GetMaxPlayers()
+    local ok, maxP = pcall(function()
+        return Players.MaxPlayers
+    end)
+    if ok and type(maxP) == "number" and maxP > 0 then
+        return maxP
+    end
+    return 12
+end
+
+-- Delta Mobile Compatible HTTP Request Wrapper
 function Utils.HttpRequest(options)
     local requestFn = (syn and syn.request)
         or (http and http.request)
@@ -486,7 +459,7 @@ function Utils.HttpRequest(options)
         or (fluxus and fluxus.request)
 
     if not requestFn then
-        warn("[DeltaUtils] No compatible HTTP request function found!")
+        warn("[DeltaUtils] No compatible HTTP request function found in executor!")
         return nil, "No HTTP function"
     end
 
@@ -495,20 +468,27 @@ function Utils.HttpRequest(options)
     end)
 
     if not success then
+        warn("[DeltaUtils] HTTP Request failed: " .. tostring(response))
         return nil, response
     end
+
     return response
 end
 
+-- Delta Mobile Compatible Clipboard Helper
 function Utils.SetClipboard(text)
     local clipFn = setclipboard or toclipboard or (syn and syn.write_clipboard)
     if clipFn then
-        pcall(function() clipFn(tostring(text)) end)
-        return true
+        local ok = pcall(function()
+            clipFn(tostring(text))
+        end)
+        return ok
     end
+    warn("[DeltaUtils] Clipboard function not supported!")
     return false
 end
 
+-- In-Game Native Notification
 function Utils.Notify(title, message, duration)
     pcall(function()
         StarterGui:SetCore("SendNotification", {
@@ -519,6 +499,7 @@ function Utils.Notify(title, message, duration)
     end)
 end
 
+-- Play Sound Alert (auto-cleans after 3 seconds)
 function Utils.PlayAlertSound()
     pcall(function()
         local sound = Instance.new("Sound")
@@ -526,10 +507,15 @@ function Utils.PlayAlertSound()
         sound.Volume = 1
         sound.Parent = SoundService
         sound:Play()
-        task.delay(3, function() sound:Destroy() end)
+        task.delay(3, function()
+            if sound and sound.Parent then
+                sound:Destroy()
+            end
+        end)
     end)
 end
 
+-- JSON Serialization Helpers
 function Utils.JsonEncode(tbl)
     local success, res = pcall(function()
         return HttpService:JSONEncode(tbl)
@@ -544,57 +530,89 @@ function Utils.JsonDecode(str)
     return success and res or nil
 end
 
+-- Current Sea Detection (1, 2, or 3; 0 if unknown)
 function Utils.GetCurrentSea()
     local placeId = game.PlaceId
-    if placeId == 2753915549 then return 1
-    elseif placeId == 4442272183 then return 2
-    elseif placeId == 7449423635 then return 3
-    else return 0 end
+    if placeId == 2753915549 then
+        return 1
+    elseif placeId == 4442272183 then
+        return 2
+    elseif placeId == 7449423635 then
+        return 3
+    end
+    return 0
 end
 
+-- Safe lookup for Blox Fruits CommF_ RemoteFunction (read-only helper)
+function Utils.GetCommF()
+    local ok, comm = pcall(function()
+        local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+        return remotes and remotes:FindFirstChild("CommF_")
+    end)
+    if ok and comm and comm:IsA("RemoteFunction") then
+        return comm
+    end
+    return nil
+end
+
+-- Live Instance Position Resolver (BasePart, Model, or Tool)
+function Utils.GetInstancePosition(obj)
+    if not obj then return nil end
+    local ok, pos = pcall(function()
+        if not obj.Parent then return nil end
+        if obj:IsA("BasePart") then
+            return obj.Position
+        end
+        if obj:IsA("Tool") then
+            local handle = obj:FindFirstChild("Handle") or obj:FindFirstChildWhichIsA("BasePart")
+            return handle and handle.Position or nil
+        end
+        if obj:IsA("Model") then
+            local part = obj:FindFirstChild("HumanoidRootPart")
+                or obj:FindFirstChild("Handle")
+                or obj:FindFirstChild("Head")
+                or obj.PrimaryPart
+                or obj:FindFirstChildWhichIsA("BasePart")
+            return part and part.Position or nil
+        end
+        return nil
+    end)
+    if ok and typeof(pos) == "Vector3" then
+        return pos
+    end
+    return nil
+end
+
+-- Teleport Code Generator
 function Utils.GetJoinScript(placeId, jobId)
     return string.format('game:GetService("TeleportService"):TeleportToPlaceInstance(%s, "%s", game.Players.LocalPlayer)', tostring(placeId), tostring(jobId))
 end
 
+-- Roblox Mobile Deep Link
 function Utils.GetMobileJoinLink(placeId, jobId)
     return string.format("roblox://experiences/start?placeId=%s&gameInstanceId=%s", tostring(placeId), tostring(jobId))
 end
 
--- Viewport size helper (mobile / emulator safe)
+-- Viewport size helper (typeof(camSize) == "Vector2")
 function Utils.GetViewport()
-    local size = Vector2.new(1280, 720)
-    pcall(function()
-        local camera = workspace.CurrentCamera
-        if camera and camera.ViewportSize then
-            size = camera.ViewportSize
-        end
+    local ok, camSize = pcall(function()
+        local cam = workspace.CurrentCamera
+        return cam and cam.ViewportSize
     end)
-    if type(size) ~= "table" or size.X <= 0 or size.Y <= 0 then
-        size = Vector2.new(1280, 720)
+    if ok and typeof(camSize) == "Vector2" and camSize.X > 0 and camSize.Y > 0 then
+        return camSize
     end
-    return size
+    return Vector2.new(1280, 720)
 end
 
 local function clampNumber(value, minValue, maxValue)
-    if value < minValue then
-        return minValue
-    end
-    if value > maxValue then
-        return maxValue
-    end
+    if value < minValue then return minValue end
+    if value > maxValue then return maxValue end
     return value
 end
 
---[[
-    Touch + Mouse dragging engine (Delta mobile optimized)
-    - Works with finger (Touch) and mouse on PC / emulator.
-    - Keeps the dragged element fully inside the screen.
-    - Returns a controller:
-        controller.Dragging    -> true while a finger holds the element
-        controller.WasDragged  -> true right after a real drag (used to
-                                  avoid "open/close UI" on a drag gesture)
-        controller.Destroy()   -> disconnects every listener
-]]
+-- Mobile & PC Touch/Mouse Dragging Controller
+-- Tracks activeInput immediately & listens on UserInputService.InputEnded so fast drags never stick.
 function Utils.MakeDraggable(handle, target, keepInsideScreen)
     if keepInsideScreen == nil then
         keepInsideScreen = true
@@ -607,6 +625,7 @@ function Utils.MakeDraggable(handle, target, keepInsideScreen)
 
     local dragging = false
     local moved = false
+    local activeInput = nil
     local dragInput = nil
     local dragStart = nil
     local startOffset = nil
@@ -632,24 +651,15 @@ function Utils.MakeDraggable(handle, target, keepInsideScreen)
 
     local function applyPosition(absX, absY)
         local parent = target.Parent
-        local parentSize = nil
-        if parent and parent.AbsoluteSize then
-            parentSize = parent.AbsoluteSize
-        end
+        local parentSize = parent and parent.AbsoluteSize
         if not parentSize or parentSize.X <= 0 or parentSize.Y <= 0 then
             parentSize = Utils.GetViewport()
         end
 
         local size = target.AbsoluteSize or Vector2.new(0, 0)
         if keepInsideScreen then
-            local maxX = parentSize.X - size.X
-            local maxY = parentSize.Y - size.Y
-            if maxX < 0 then
-                maxX = 0
-            end
-            if maxY < 0 then
-                maxY = 0
-            end
+            local maxX = math.max(0, parentSize.X - size.X)
+            local maxY = math.max(0, parentSize.Y - size.Y)
             absX = clampNumber(absX, 0, maxX)
             absY = clampNumber(absY, 0, maxY)
         end
@@ -660,6 +670,8 @@ function Utils.MakeDraggable(handle, target, keepInsideScreen)
     local function beginDrag(input)
         dragging = true
         moved = false
+        activeInput = input
+        dragInput = input
         controller.Dragging = true
         controller.WasDragged = false
         dragStart = input.Position
@@ -668,32 +680,41 @@ function Utils.MakeDraggable(handle, target, keepInsideScreen)
 
     local function endDrag()
         dragging = false
-        controller.Dragging = false
+        activeInput = nil
         dragInput = nil
+        controller.Dragging = false
         controller.WasDragged = moved
     end
 
     track(handle.InputBegan:Connect(function(input)
-        if isDragInput(input) then
+        if not dragging and isDragInput(input) then
             beginDrag(input)
         end
     end))
 
     track(handle.InputChanged:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseMovement
-            or input.UserInputType == Enum.UserInputType.Touch then
+            or (input.UserInputType == Enum.UserInputType.Touch and input == activeInput) then
             dragInput = input
         end
     end))
 
-    track(handle.InputEnded:Connect(function(input)
-        if isDragInput(input) then
+    track(UserInputService.InputEnded:Connect(function(input)
+        if not dragging then return end
+        local isSameTouch = (activeInput and activeInput.UserInputType == Enum.UserInputType.Touch and input == activeInput)
+        local isMouseUp = (activeInput and activeInput.UserInputType == Enum.UserInputType.MouseButton1
+            and input.UserInputType == Enum.UserInputType.MouseButton1)
+        if input == activeInput or isSameTouch or isMouseUp then
             endDrag()
         end
     end))
 
     track(UserInputService.InputChanged:Connect(function(input)
-        if dragging and input == dragInput and dragStart and startOffset then
+        if not dragging or not dragStart or not startOffset then return end
+        local isTrackedTouch = (activeInput and activeInput.UserInputType == Enum.UserInputType.Touch and input == activeInput)
+        local isMouseMove = (activeInput and activeInput.UserInputType == Enum.UserInputType.MouseButton1
+            and input.UserInputType == Enum.UserInputType.MouseMovement)
+        if isTrackedTouch or isMouseMove or input == dragInput then
             local delta = input.Position - dragStart
             if math.abs(delta.X) > 3 or math.abs(delta.Y) > 3 then
                 moved = true
@@ -708,254 +729,820 @@ function Utils.MakeDraggable(handle, target, keepInsideScreen)
                 connection:Disconnect()
             end)
         end
-        connections = {}
+        table.clear(connections)
         dragging = false
+        activeInput = nil
+        dragInput = nil
         controller.Dragging = false
     end
 
     return controller
 end
 
------------------------------------------------------------------------
--- SECTION 4: DETECTOR MODULE
------------------------------------------------------------------------
-local Detector = {}
+-- ==========================================
+-- CONFIG PERSISTENCE (DeltaBlox_Config.json)
+-- ==========================================
+local CONFIG_FILE_NAME = "DeltaBlox_Config.json"
+local DEFAULT_CONFIG_SNAPSHOT = nil
+local CONFIG_KEYS = {
+    "WebhookURL",
+    "WebhookEnabled",
+    "FruitFilter",
+    "MinFruitRarity",
+    "NotifyAllFruits",
+    "DetectBosses",
+    "DetectEliteBosses",
+    "DetectRaidBosses",
+    "DetectMirageIsland",
+    "DetectFullMoon",
+    "StrictFullMoon",
+    "DetectSwordDealer",
+    "UseRemoteCheck",
+    "AutoHop",
+    "HopDelay",
+    "MaxServerPlayers",
+    "MinServerPlayers",
+    "ServerSortOrder",
+    "ExcludeFullGames",
+    "HopMaxPages",
+    "ServerPoolTTLSeconds",
+    "HopCacheTTLSeconds",
+    "AutoStayOnFind",
+    "AutoTeleport",
+    "SoundAlert",
+    "NotifyInGame",
+    "AlertCooldownSeconds",
+}
 
-local function cleanFruitName(rawName)
-    if not rawName then return "" end
-    local name = tostring(rawName)
-    name = name:gsub(" Fruit", "")
-    name = name:gsub("Fruit", "")
-    name = name:gsub("%s+", "")
-    return name
+local function isFiniteNumber(v)
+    return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
 end
 
-local function findFruitData(rawName)
-    local cleaned = cleanFruitName(rawName):lower()
-    for fruitName, data in pairs(Constants.Fruits) do
-        local key = fruitName:lower()
-        if cleaned == key or string.find(cleaned, key) or string.find(key, cleaned) then
-            return fruitName, data
+function Utils.SnapshotConfig(Config)
+    local snap = {}
+    if type(Config) ~= "table" then return snap end
+    for _, k in ipairs(CONFIG_KEYS) do
+        local v = Config[k]
+        local t = type(v)
+        if t == "boolean" or t == "string" or isFiniteNumber(v) then
+            snap[k] = v
         end
     end
+    return snap
+end
+
+function Utils.SetDefaultConfig(snapshot)
+    if type(snapshot) == "table" then
+        DEFAULT_CONFIG_SNAPSHOT = snapshot
+    end
+end
+
+function Utils.SanitizeConfig(Config)
+    if type(Config) ~= "table" then return Config end
+
+    Config.WebhookURL = Utils.Trim(Config.WebhookURL or "")
+
+    if Config.FruitFilter ~= "RareOnly" and Config.FruitFilter ~= "MythicalOnly" and Config.FruitFilter ~= "All" then
+        Config.FruitFilter = "RareOnly"
+    end
+    if Config.FruitFilter == "All" then
+        Config.MinFruitRarity = 1
+        Config.NotifyAllFruits = true
+    elseif Config.FruitFilter == "MythicalOnly" then
+        Config.MinFruitRarity = 5
+        Config.NotifyAllFruits = false
+    else
+        Config.FruitFilter = "RareOnly"
+        Config.MinFruitRarity = 4
+        Config.NotifyAllFruits = false
+    end
+
+    if Config.ServerSortOrder ~= "Asc" and Config.ServerSortOrder ~= "Desc" then
+        Config.ServerSortOrder = "Asc"
+    end
+
+    if not isFiniteNumber(Config.HopDelay) or Config.HopDelay < 0 then
+        Config.HopDelay = 8
+    end
+
+    if not isFiniteNumber(Config.MinServerPlayers) or Config.MinServerPlayers < 1 then
+        Config.MinServerPlayers = 2
+    else
+        Config.MinServerPlayers = math.floor(Config.MinServerPlayers)
+    end
+
+    if not isFiniteNumber(Config.MaxServerPlayers) or Config.MaxServerPlayers < Config.MinServerPlayers then
+        Config.MaxServerPlayers = math.max(9, Config.MinServerPlayers)
+    else
+        Config.MaxServerPlayers = math.floor(Config.MaxServerPlayers)
+    end
+
+    if not isFiniteNumber(Config.HopMaxPages) then
+        Config.HopMaxPages = 7
+    else
+        Config.HopMaxPages = math.max(1, math.min(7, math.floor(Config.HopMaxPages)))
+    end
+
+    if not isFiniteNumber(Config.ServerPoolTTLSeconds) then
+        Config.ServerPoolTTLSeconds = 45
+    else
+        Config.ServerPoolTTLSeconds = math.max(10, math.min(180, math.floor(Config.ServerPoolTTLSeconds)))
+    end
+
+    if not isFiniteNumber(Config.HopCacheTTLSeconds) or Config.HopCacheTTLSeconds < 60 then
+        Config.HopCacheTTLSeconds = 1800
+    end
+
+    if not isFiniteNumber(Config.AlertCooldownSeconds) or Config.AlertCooldownSeconds < 0 then
+        Config.AlertCooldownSeconds = 120
+    end
+
+    return Config
+end
+
+function Utils.LoadConfig(Config, fileName)
+    if type(Config) ~= "table" then return false end
+    local targetFile = fileName or CONFIG_FILE_NAME
+    if type(readfile) ~= "function" or type(isfile) ~= "function" then
+        Utils.SanitizeConfig(Config)
+        return false
+    end
+
+    local loaded = false
+    local okCheck, exists = pcall(isfile, targetFile)
+    if okCheck and exists then
+        pcall(function()
+            local content = readfile(targetFile)
+            local data = Utils.JsonDecode(content)
+            if type(data) == "table" then
+                for _, k in ipairs(CONFIG_KEYS) do
+                    local val = data[k]
+                    if val ~= nil and type(val) == type(Config[k]) then
+                        if type(val) ~= "number" or isFiniteNumber(val) then
+                            Config[k] = val
+                        end
+                    end
+                end
+                loaded = true
+            end
+        end)
+    end
+
+    Utils.SanitizeConfig(Config)
+    return loaded
+end
+
+function Utils.SaveConfig(Config, fileName)
+    if type(Config) ~= "table" or type(writefile) ~= "function" then
+        return false
+    end
+    local targetFile = fileName or CONFIG_FILE_NAME
+    Utils.SanitizeConfig(Config)
+    local payload = Utils.SnapshotConfig(Config)
+    local ok = pcall(function()
+        writefile(targetFile, Utils.JsonEncode(payload))
+    end)
+    return ok
+end
+
+function Utils.ResetConfig(Config, defaults, fileName)
+    if type(Config) ~= "table" then return false end
+    local src = defaults or DEFAULT_CONFIG_SNAPSHOT
+    if type(src) == "table" then
+        for _, k in ipairs(CONFIG_KEYS) do
+            if src[k] ~= nil then
+                Config[k] = src[k]
+            end
+        end
+    end
+    Utils.SanitizeConfig(Config)
+
+    local targetFile = fileName or CONFIG_FILE_NAME
+    if type(delfile) == "function" and type(isfile) == "function" then
+        local okCheck, exists = pcall(isfile, targetFile)
+        if okCheck and exists then
+            pcall(delfile, targetFile)
+        end
+    else
+        Utils.SaveConfig(Config, targetFile)
+    end
+    return true
+end
+
+return Utils
+end)()
+
+local Config = (function()
+-- src/config.lua
+--[[
+    Blox Fruits Server Finder - User Configuration (v2.3 Patched)
+    Edit directly or toggle in real-time via the UI.
+    Settings are persisted to DeltaBlox_Config.json (Bug 3 fix).
+]]
+
+local Config = {
+    -- Discord Webhook Settings
+    WebhookURL = "",
+    WebhookEnabled = false,
+
+    -- Fruit Scan Filter
+    -- Options: "RareOnly" (Legendary & Mythical), "MythicalOnly", "All"
+    FruitFilter = "RareOnly",
+    MinFruitRarity = 4, -- 4 = Legendary & Mythical, 5 = Mythical only, 1 = All
+    NotifyAllFruits = false,
+
+    -- Boss Detectors
+    DetectBosses = true,       -- Regular island bosses (Tier = "Boss")
+    DetectEliteBosses = true,  -- Sea 3 Elite Pirates (Urban, Deandre, Diablo)
+    DetectRaidBosses = true,   -- Raid & Special bosses (rip_indra, Dough King, Darkbeard, Tyrant of the Skies, etc.)
+
+    -- World Event Detectors
+    DetectMirageIsland = false, -- Mirage Island & Kitsune Island
+    DetectFullMoon = false,     -- Full Moon texture check (strict verified ID by default)
+    StrictFullMoon = true,      -- true = only match verified ID 9709149431 (avoids unverified alt ID)
+    DetectSwordDealer = true,   -- Sea 2 Legendary Sword Dealer (Saishi, Oroshi, Shizu)
+
+    -- Optional Read-Only Remote Check (CommF_)
+    -- Disabled by default to avoid extra remote calls / network load.
+    -- When enabled, only executes read-only "EliteHunter" "Progress" once per server (never auto-buys swords).
+    UseRemoteCheck = false,
+
+    -- Server Hopper Settings (Bug 1 & Bug 4 fix)
+    AutoHop = false,
+    HopDelay = 8,               -- Seconds to wait before hopping (supports fractional/0)
+    MaxServerPlayers = 9,       -- Leaves buffer slots on 12-player servers (capped at maxPlayers - 1)
+    MinServerPlayers = 2,       -- Skips nearly-empty/closing 1-player servers
+    ServerSortOrder = "Asc",    -- "Asc" (low-pop first) or "Desc" (high-pop first)
+    ExcludeFullGames = true,    -- Sends excludeFullGames=true to Roblox Games v1 API
+    HopMaxPages = 7,            -- Games v1 pagination cap (~700 servers at limit=100)
+    ServerPoolTTLSeconds = 45,  -- Reuse fetched candidates in memory before hitting API again
+    HopCacheTTLSeconds = 1800,  -- Expire visited JobId cache entries after 30 minutes
+
+    -- Alert / Behavior Settings
+    AutoStayOnFind = true,
+    AutoTeleport = false,
+    SoundAlert = true,
+    NotifyInGame = true,
+    AlertCooldownSeconds = 120, -- Anti-spam cooldown per target inside the same server JobId
+
+    -- Internal Cache (never persisted to DeltaBlox_Config.json)
+    VisitedJobIds = {},
+}
+
+return Config
+end)()
+
+local Detector = (function()
+-- src/modules/detector.lua
+--[[
+    Blox Fruits Detector Module (v2.2 Patched)
+    - Exact-first + gated substring fruit matching (prevents Door/IceCastle/ControlPanel/non-fruit false positives)
+    - Inspects fruit attributes (OriginalName/FruitName) & only Tool/Model/BasePart direct children
+    - No Vector3.new(0,0,0) void fallback on fruits/bosses
+    - Proper boss Sea check, [Lv. ...] suffix stripping, rip_indra True Form variants, min 1% HP while alive
+    - Mirage Island & Kitsune Island across _WorldOrigin.Locations, Workspace.Map, and Workspace (returns Instance + Distance)
+    - Full Moon BoolValue .Value == true fix + verified ID 9709149431
+    - Strict Sea 2 "Legendary Sword Dealer" check (never matches ordinary sword dealers)
+    - Optional read-only CommF_ ("EliteHunter", "Progress") cached once per server JobId
+]]
+
+local Workspace = game:GetService("Workspace")
+local Lighting = game:GetService("Lighting")
+local Players = game:GetService("Players")
+
+local Detector = {}
+
+local remoteCache = {
+    JobId = nil,
+    EliteProgress = nil,
+}
+
+local cachedFruitIndex = nil
+local cachedFruitsRef = nil
+
+local function getSeaFallback(Utils)
+    if Utils and Utils.GetCurrentSea then
+        return Utils.GetCurrentSea()
+    end
+    local pid = game.PlaceId
+    if pid == 2753915549 then return 1
+    elseif pid == 4442272183 then return 2
+    elseif pid == 7449423635 then return 3
+    end
+    return 0
+end
+
+local function normalizeKey(str)
+    if not str then return "" end
+    local s = tostring(str):lower()
+    s = s:gsub("fruit", "")
+    s = s:gsub("[%s%-_%.,%(%)]+", "")
+    return s
+end
+
+local function stripBossSuffix(str)
+    if not str then return "" end
+    local s = tostring(str)
+    s = s:gsub("%s*%[.-%]%s*$", "")
+    s = s:gsub("^%s+", ""):gsub("%s+$", "")
+    return s
+end
+
+local function buildFruitIndex(Constants)
+    if cachedFruitIndex and cachedFruitsRef == Constants.Fruits then
+        return cachedFruitIndex
+    end
+
+    local exact = {}
+    local sortedKeys = {}
+
+    for fruitName, data in pairs(Constants.Fruits) do
+        local norm = normalizeKey(fruitName)
+        exact[norm] = { Name = fruitName, Data = data }
+        sortedKeys[#sortedKeys + 1] = { Norm = norm, Name = fruitName, Data = data }
+    end
+
+    if Constants.FruitAliases then
+        for alias, targetName in pairs(Constants.FruitAliases) do
+            local targetData = Constants.Fruits[targetName]
+            if targetData then
+                local normAlias = normalizeKey(alias)
+                exact[normAlias] = { Name = targetName, Data = targetData }
+                sortedKeys[#sortedKeys + 1] = { Norm = normAlias, Name = targetName, Data = targetData }
+            end
+        end
+    end
+
+    table.sort(sortedKeys, function(a, b)
+        return #a.Norm > #b.Norm
+    end)
+
+    cachedFruitsRef = Constants.Fruits
+    cachedFruitIndex = { Exact = exact, Sorted = sortedKeys }
+    return cachedFruitIndex
+end
+
+-- Exact match + legacy doubled name (e.g. "Dark-Dark"); substring only when allowSubstring == true
+local function findFruitData(rawName, Constants, allowSubstring)
+    local norm = normalizeKey(rawName)
+    if #norm < 3 then
+        return nil, nil
+    end
+
+    local index = buildFruitIndex(Constants)
+    local exactHit = index.Exact[norm]
+    if exactHit then
+        return exactHit.Name, exactHit.Data
+    end
+
+    -- Handle Blox Fruits legacy doubled names like "Dark-Dark" -> "darkdark"
+    if #norm >= 6 and (#norm % 2 == 0) then
+        local halfLen = #norm / 2
+        local firstHalf = string.sub(norm, 1, halfLen)
+        local secondHalf = string.sub(norm, halfLen + 1)
+        if firstHalf == secondHalf and index.Exact[firstHalf] then
+            local hit = index.Exact[firstHalf]
+            return hit.Name, hit.Data
+        end
+    end
+
+    if allowSubstring then
+        for _, entry in ipairs(index.Sorted) do
+            if #entry.Norm >= 3 and string.find(norm, entry.Norm, 1, true) then
+                return entry.Name, entry.Data
+            end
+        end
+    end
+
     return nil, nil
 end
 
-function Detector.ScanFruits()
-    local foundFruits = {}
+local function getPlayerPos()
     local player = Players.LocalPlayer
     local char = player and player.Character
     local root = char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Head"))
-    local myPos = root and root.Position or Vector3.new(0, 0, 0)
+    return root and root.Position or nil
+end
 
-    for _, obj in ipairs(Workspace:GetChildren()) do
-        pcall(function()
-            if (obj:IsA("Tool") or obj:IsA("Model")) and obj.Name ~= "Character" then
-                local rawName = obj.Name
-                local fruitBase, fruitData = findFruitData(rawName)
+-- 1. Scan for Spawned Fruits in Workspace root
+function Detector.ScanFruits(Config, Constants)
+    local foundFruits = {}
+    local myPos = getPlayerPos()
+    local seen = {}
 
-                if not fruitData and (rawName:lower():find("fruit") or obj:FindFirstChild("Handle")) then
-                    for _, child in ipairs(obj:GetChildren()) do
-                        fruitBase, fruitData = findFruitData(child.Name)
-                        if fruitData then break end
+    pcall(function()
+        for _, obj in ipairs(Workspace:GetChildren()) do
+            if not seen[obj] and (obj:IsA("Tool") or obj:IsA("Model")) then
+                local isCharacter = (Players:GetPlayerFromCharacter(obj) ~= nil)
+                    or (obj:FindFirstChildOfClass("Humanoid") ~= nil)
+
+                if not isCharacter then
+                    local rawName = obj.Name
+                    local lowerRaw = rawName:lower()
+                    local isToolObj = obj:IsA("Tool")
+                    local hasFruitWord = (lowerRaw:find("fruit", 1, true) ~= nil)
+                    local looksLikeWeapon = (lowerRaw:find("sword", 1, true) ~= nil)
+                        or (lowerRaw:find("dark blade", 1, true) ~= nil)
+                        or (lowerRaw:find("katana", 1, true) ~= nil)
+                        or (lowerRaw:find("cutlass", 1, true) ~= nil)
+
+                    local allowSub = hasFruitWord or (isToolObj and not looksLikeWeapon)
+                    local fruitBase, fruitData = nil, nil
+
+                    if not looksLikeWeapon then
+                        fruitBase, fruitData = findFruitData(rawName, Constants, allowSub)
                     end
-                end
 
-                if fruitData then
-                    local handle = obj:FindFirstChild("Handle") or obj:FindFirstChildWhichIsA("BasePart") or (obj:IsA("BasePart") and obj)
-                    local pos = handle and handle.Position or Vector3.new(0, 0, 0)
-                    local dist = root and math.floor((myPos - pos).Magnitude) or 0
-                    local rarity = fruitData.Rarity or 1
-
-                    local isIncluded = false
-                    if Config.FruitFilter == "All" or Config.NotifyAllFruits then
-                        isIncluded = true
-                    elseif Config.FruitFilter == "MythicalOnly" then
-                        isIncluded = (rarity == 5)
-                    else
-                        isIncluded = (rarity >= (Config.MinFruitRarity or 4))
+                    -- Check common Blox Fruits attributes for spawned fruits
+                    if not fruitData then
+                        local attrName = obj:GetAttribute("OriginalName") or obj:GetAttribute("FruitName")
+                        if type(attrName) == "string" and #attrName >= 3 then
+                            local attrHasFruit = attrName:lower():find("fruit", 1, true) ~= nil
+                            fruitBase, fruitData = findFruitData(attrName, Constants, attrHasFruit or hasFruitWord)
+                        end
                     end
 
-                    if isIncluded then
-                        table.insert(foundFruits, {
-                            Name = fruitBase .. " Fruit",
-                            BaseName = fruitBase,
-                            English = fruitData.English or fruitBase,
-                            Rarity = rarity,
-                            RarityName = Constants.RarityNames[rarity] or "Unknown",
-                            Price = fruitData.Price or 0,
-                            Instance = obj,
-                            Position = pos,
-                            Distance = dist,
-                        })
+                    -- Inspect direct Tool/Model/BasePart children only for fruit wrappers / Handle models
+                    if not fruitData and (hasFruitWord or obj:FindFirstChild("Handle")) then
+                        for _, child in ipairs(obj:GetChildren()) do
+                            if child:IsA("Tool") or child:IsA("Model") or child:IsA("BasePart") then
+                                local cLower = child.Name:lower()
+                                local cAllowSub = (cLower:find("fruit", 1, true) ~= nil)
+                                    or (hasFruitWord and child:IsA("Tool"))
+                                fruitBase, fruitData = findFruitData(child.Name, Constants, cAllowSub)
+                                if fruitData then break end
+                            end
+                        end
+                    end
+
+                    if fruitData then
+                        seen[obj] = true
+                        local handle = obj:FindFirstChild("Handle") or obj:FindFirstChildWhichIsA("BasePart")
+                        local pos = handle and handle.Position or nil
+                        local dist = (myPos and pos) and math.floor((myPos - pos).Magnitude) or 0
+
+                        local rarity = fruitData.Rarity or 1
+                        local isIncluded = false
+                        if Config.FruitFilter == "All" or Config.NotifyAllFruits then
+                            isIncluded = true
+                        elseif Config.FruitFilter == "MythicalOnly" then
+                            isIncluded = (rarity == 5)
+                        else
+                            isIncluded = (rarity >= (Config.MinFruitRarity or 4))
+                        end
+
+                        if isIncluded then
+                            foundFruits[#foundFruits + 1] = {
+                                Name = fruitBase .. " Fruit",
+                                BaseName = fruitBase,
+                                English = fruitData.English or fruitBase,
+                                Rarity = rarity,
+                                RarityName = Constants.RarityNames[rarity] or "Unknown",
+                                Price = fruitData.Price or 0,
+                                Instance = obj,
+                                Position = pos,
+                                Distance = dist,
+                            }
+                        end
                     end
                 end
             end
-        end)
-    end
+        end
+    end)
+
+    table.sort(foundFruits, function(a, b)
+        if a.Rarity ~= b.Rarity then
+            return a.Rarity > b.Rarity
+        end
+        return (a.Distance or 0) < (b.Distance or 0)
+    end)
+
     return foundFruits
 end
 
-function Detector.ScanBosses()
+-- 2. Scan for Active Bosses (respects Sea, [Lv. ...] suffix, tiers, and min 1% HP while alive)
+function Detector.ScanBosses(Config, Constants, Utils)
     local foundBosses = {}
-    local player = Players.LocalPlayer
-    local char = player and player.Character
-    local root = char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Head"))
-    local myPos = root and root.Position or Vector3.new(0, 0, 0)
+    local myPos = getPlayerPos()
+    local currentSea = getSeaFallback(Utils)
+    local seen = {}
+
+    local function lookupBoss(rawName)
+        local cleanName = stripBossSuffix(rawName)
+        local eliteInfo = Constants.EliteBosses[rawName] or Constants.EliteBosses[cleanName]
+        local bossInfo = Constants.SpecialBosses[rawName] or Constants.SpecialBosses[cleanName]
+        local matchedName = (eliteInfo and (Constants.EliteBosses[rawName] and rawName or cleanName))
+            or (bossInfo and (Constants.SpecialBosses[rawName] and rawName or cleanName))
+            or rawName
+        return eliteInfo, bossInfo, matchedName
+    end
 
     local function inspectEnemy(npc)
-        pcall(function()
-            if not npc:IsA("Model") then return end
-            local humanoid = npc:FindFirstChildOfClass("Humanoid")
-            if not humanoid or humanoid.Health <= 0 then return end
+        if seen[npc] or not npc:IsA("Model") then return end
+        if Players:GetPlayerFromCharacter(npc) then return end
 
-            local name = npc.Name
-            local rootPart = npc:FindFirstChild("HumanoidRootPart") or npc:FindFirstChild("Head") or npc.PrimaryPart
-            local pos = rootPart and rootPart.Position or Vector3.new(0, 0, 0)
-            local dist = root and math.floor((myPos - pos).Magnitude) or 0
-            local hpPercent = math.floor((humanoid.Health / humanoid.MaxHealth) * 100)
+        local humanoid = npc:FindFirstChildOfClass("Humanoid")
+        if not humanoid or humanoid.Health <= 0 then return end
 
-            if Config.DetectEliteBosses and Constants.EliteBosses[name] then
-                local eliteInfo = Constants.EliteBosses[name]
-                table.insert(foundBosses, {
-                    Name = name,
+        local eliteInfo, bossInfo, matchedName = lookupBoss(npc.Name)
+        if not eliteInfo and not bossInfo then return end
+
+        local rootPart = npc:FindFirstChild("HumanoidRootPart") or npc:FindFirstChild("Head") or npc.PrimaryPart
+        local pos = rootPart and rootPart.Position or nil
+        local dist = (myPos and pos) and math.floor((myPos - pos).Magnitude) or 0
+        local maxHp = math.max(humanoid.MaxHealth or 1, 1)
+        local rawPct = math.floor((humanoid.Health / maxHp) * 100)
+        local hpPercent = math.clamp(rawPct, humanoid.Health > 0 and 1 or 0, 100)
+
+        if eliteInfo and Config.DetectEliteBosses then
+            local seaMatch = (not eliteInfo.Sea) or currentSea == 0 or eliteInfo.Sea == currentSea
+            if seaMatch then
+                seen[npc] = true
+                foundBosses[#foundBosses + 1] = {
+                    Name = matchedName,
                     Type = "Elite",
-                    English = eliteInfo.English or name,
-                    Title = eliteInfo.Title or name,
+                    English = eliteInfo.English or matchedName,
+                    Title = eliteInfo.Title or matchedName,
                     Health = math.floor(humanoid.Health),
-                    MaxHealth = math.floor(humanoid.MaxHealth),
+                    MaxHealth = math.floor(maxHp),
                     HealthPercent = hpPercent,
                     Position = pos,
                     Distance = dist,
                     Instance = npc,
-                })
+                }
                 return
             end
+        end
 
-            if Config.DetectRaidBosses and Constants.SpecialBosses[name] then
-                local bossInfo = Constants.SpecialBosses[name]
-                table.insert(foundBosses, {
-                    Name = name,
-                    Type = bossInfo.Tier or "Boss",
-                    English = bossInfo.English or name,
-                    Title = name,
+        if bossInfo then
+            local seaMatch = (not bossInfo.Sea) or currentSea == 0 or bossInfo.Sea == currentSea
+            local tier = bossInfo.Tier or "Boss"
+            local isRaidOrSpecial = (tier == "Raid" or tier == "Special")
+            local wantThis = seaMatch and (
+                (isRaidOrSpecial and Config.DetectRaidBosses)
+                or ((not isRaidOrSpecial) and Config.DetectBosses)
+            )
+
+            if wantThis then
+                seen[npc] = true
+                foundBosses[#foundBosses + 1] = {
+                    Name = matchedName,
+                    Type = tier,
+                    English = bossInfo.English or matchedName,
+                    Title = matchedName,
                     Health = math.floor(humanoid.Health),
-                    MaxHealth = math.floor(humanoid.MaxHealth),
+                    MaxHealth = math.floor(maxHp),
                     HealthPercent = hpPercent,
                     Position = pos,
                     Distance = dist,
                     Instance = npc,
-                })
-                return
-            end
-        end)
-    end
-
-    local enemiesFolder = Workspace:FindFirstChild("Enemies")
-    if enemiesFolder then
-        for _, enemy in ipairs(enemiesFolder:GetChildren()) do inspectEnemy(enemy) end
-    end
-
-    local npcsFolder = Workspace:FindFirstChild("NPCs")
-    if npcsFolder then
-        for _, npc in ipairs(npcsFolder:GetChildren()) do inspectEnemy(npc) end
-    end
-
-    for _, model in ipairs(Workspace:GetChildren()) do
-        if model:IsA("Model") and model ~= char and not (enemiesFolder and model.Parent == enemiesFolder) then
-            if Constants.EliteBosses[model.Name] or Constants.SpecialBosses[model.Name] then
-                inspectEnemy(model)
+                }
             end
         end
     end
+
+    pcall(function()
+        local enemiesFolder = Workspace:FindFirstChild("Enemies")
+        if enemiesFolder then
+            for _, enemy in ipairs(enemiesFolder:GetChildren()) do
+                inspectEnemy(enemy)
+            end
+        end
+
+        local npcsFolder = Workspace:FindFirstChild("NPCs")
+        if npcsFolder then
+            for _, npc in ipairs(npcsFolder:GetChildren()) do
+                inspectEnemy(npc)
+            end
+        end
+
+        for _, model in ipairs(Workspace:GetChildren()) do
+            if model:IsA("Model") and not seen[model] then
+                local eliteInfo, bossInfo = lookupBoss(model.Name)
+                if eliteInfo or bossInfo then
+                    inspectEnemy(model)
+                end
+            end
+        end
+    end)
+
+    local tierWeight = { Raid = 1, Elite = 2, Special = 3, Boss = 4 }
+    table.sort(foundBosses, function(a, b)
+        local wa = tierWeight[a.Type] or 5
+        local wb = tierWeight[b.Type] or 5
+        if wa ~= wb then return wa < wb end
+        return (a.Distance or 0) < (b.Distance or 0)
+    end)
 
     return foundBosses
 end
 
+-- 3. Scan for Mirage Island & Kitsune Island
 function Detector.ScanMirageIsland()
-    local result = { Found = false, Name = nil, Type = nil }
+    local result = { Found = false, Name = nil, Type = nil, Position = nil, Distance = 0, Instance = nil }
+    local myPos = getPlayerPos()
+
     pcall(function()
-        local locations = Workspace:FindFirstChild("_WorldOrigin") and Workspace._WorldOrigin:FindFirstChild("Locations")
-        local function checkName(name)
-            local lower = name:lower()
-            if lower:find("mirage") then return "Mirage Island", "Mirage"
-            elseif lower:find("kitsune island") or lower:find("kitsuneisland") then return "Kitsune Island", "Kitsune" end
-            return nil, nil
+        local function checkObject(obj)
+            if not (obj:IsA("BasePart") or obj:IsA("Model") or obj:IsA("Folder")) then return false end
+            if Players:GetPlayerFromCharacter(obj) then return false end
+
+            local lower = obj.Name:lower()
+            local friendly, typ = nil, nil
+            if lower:find("mirage", 1, true) then
+                friendly, typ = "Mirage Island", "Mirage"
+            elseif lower:find("kitsune island", 1, true) or lower:find("kitsuneisland", 1, true) then
+                friendly, typ = "Kitsune Island", "Kitsune"
+            end
+            if not friendly then return false end
+
+            local part = obj:IsA("BasePart") and obj
+                or ((obj:IsA("Model") and (obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart")))
+                    or obj:FindFirstChildWhichIsA("BasePart", true))
+                or nil
+            local pos = part and part.Position or nil
+
+            result.Found = true
+            result.Name = friendly
+            result.Type = typ
+            result.Position = pos
+            result.Distance = (myPos and pos) and math.floor((myPos - pos).Magnitude) or 0
+            result.Instance = part or obj
+            return true
         end
 
+        local worldOrigin = Workspace:FindFirstChild("_WorldOrigin")
+        local locations = worldOrigin and worldOrigin:FindFirstChild("Locations")
         if locations then
             for _, loc in ipairs(locations:GetChildren()) do
-                local friendly, typ = checkName(loc.Name)
-                if friendly then result.Found = true; result.Name = friendly; result.Type = typ; return end
+                if checkObject(loc) then return end
+            end
+        end
+
+        local mapFolder = Workspace:FindFirstChild("Map")
+        if mapFolder then
+            for _, child in ipairs(mapFolder:GetChildren()) do
+                if checkObject(child) then return end
             end
         end
 
         for _, child in ipairs(Workspace:GetChildren()) do
-            local friendly, typ = checkName(child.Name)
-            if friendly then result.Found = true; result.Name = friendly; result.Type = typ; return end
+            if checkObject(child) then return end
         end
     end)
+
     return result
 end
 
-function Detector.ScanFullMoon()
-    local result = { IsFullMoon = false, MoonPercent = 0, ClockTime = Lighting.ClockTime, Description = "No Full Moon" }
+-- 4. Scan for Full Moon (verified MoonTextureId 9709149431 + strict BoolValue check)
+function Detector.ScanFullMoon(Constants, Config)
+    local result = {
+        IsFullMoon = false,
+        MoonPercent = 0,
+        ClockTime = Lighting.ClockTime,
+        Description = "No Full Moon",
+        TextureId = "",
+    }
+
     pcall(function()
         local sky = Lighting:FindFirstChildOfClass("Sky")
         if sky and sky.MoonTextureId then
             local texId = tostring(sky.MoonTextureId)
-            if Constants.FullMoonAssetIds[texId] then
-                result.IsFullMoon = true
-                result.MoonPercent = 100
-                result.Description = "Full Moon Peak (100%)"
-                return
+            result.TextureId = texId
+
+            if Config and Config.StrictFullMoon == false then
+                for _, id in ipairs(Constants.LegacyFullMoonIds or { "9709149431" }) do
+                    if string.find(texId, id, 1, true) then
+                        result.IsFullMoon = true
+                        result.MoonPercent = 100
+                        result.Description = "Full Moon Match (ID " .. id .. ")"
+                        return
+                    end
+                end
+            else
+                local verifiedId = Constants.VerifiedFullMoonId or "9709149431"
+                if string.find(texId, verifiedId, 1, true) then
+                    result.IsFullMoon = true
+                    result.MoonPercent = 100
+                    result.Description = "Full Moon (Verified 9709149431)"
+                    return
+                end
             end
         end
 
-        local fullMoonTag = Lighting:FindFirstChild("FullMoon") or Lighting:GetAttribute("FullMoon")
-        if fullMoonTag == true or (typeof(fullMoonTag) == "Instance") then
+        local fullMoonTag = Lighting:FindFirstChild("FullMoon")
+        if fullMoonTag == nil then
+            fullMoonTag = Lighting:GetAttribute("FullMoon")
+        end
+        if fullMoonTag == true
+            or (typeof(fullMoonTag) == "Instance" and fullMoonTag:IsA("BoolValue") and fullMoonTag.Value == true) then
             result.IsFullMoon = true
             result.MoonPercent = 100
-            result.Description = "Full Moon Active"
+            result.Description = "Full Moon Attribute Active"
             return
         end
 
         local moonPhaseObj = Lighting:FindFirstChild("MoonPhase")
         if moonPhaseObj and moonPhaseObj:IsA("ValueBase") then
-            local val = tonumber(moonPhaseObj.Value) or 0
-            result.MoonPercent = val
-            if val >= 95 then
-                result.IsFullMoon = true
-                result.Description = string.format("Full Moon (%d%%)", val)
+            local raw = tonumber(moonPhaseObj.Value)
+            if raw then
+                if raw > 1 and raw <= 100 then
+                    result.MoonPercent = math.floor(raw)
+                    if raw >= 95 then
+                        result.IsFullMoon = true
+                        result.Description = string.format("Full Moon (%d%%)", result.MoonPercent)
+                    end
+                elseif raw > 0 and raw <= 1 then
+                    result.MoonPercent = math.floor(raw * 100)
+                    if raw >= 0.95 then
+                        result.IsFullMoon = true
+                        result.Description = string.format("Full Moon (%d%%)", result.MoonPercent)
+                    end
+                end
             end
         end
     end)
+
     return result
 end
 
-function Detector.ScanLegendarySwordDealer()
-    local result = { Found = false, Location = nil }
+-- 5. Scan for Legendary Sword Dealer (strictly Sea 2 or unknown sea, exact phrasing only)
+function Detector.ScanLegendarySwordDealer(Utils)
+    local result = { Found = false, Location = nil, Distance = 0, Instance = nil }
+
+    local currentSea = getSeaFallback(Utils)
+    if currentSea ~= 0 and currentSea ~= 2 then
+        return result
+    end
+
+    local myPos = getPlayerPos()
+
     pcall(function()
-        local npcs = Workspace:FindFirstChild("NPCs") or Workspace
-        for _, npc in ipairs(npcs:GetChildren()) do
-            if npc.Name == "Legendary Sword Dealer" or npc.Name:lower():find("sword dealer") then
-                result.Found = true
-                local hrp = npc:FindFirstChild("HumanoidRootPart") or npc:FindFirstChild("Head") or npc.PrimaryPart
-                result.Location = hrp and hrp.Position or Vector3.new(0, 0, 0)
-                return
+        local function checkFolder(folder)
+            if not folder then return false end
+            for _, npc in ipairs(folder:GetChildren()) do
+                if not Players:GetPlayerFromCharacter(npc) then
+                    local lower = npc.Name:lower()
+                    if npc.Name == "Legendary Sword Dealer"
+                        or lower:find("legendary sword dealer", 1, true) then
+                        result.Found = true
+                        local hrp = npc:FindFirstChild("HumanoidRootPart")
+                            or npc:FindFirstChild("Head")
+                            or (npc:IsA("Model") and npc.PrimaryPart)
+                        local pos = hrp and hrp.Position or nil
+                        result.Location = pos
+                        result.Distance = (myPos and pos) and math.floor((myPos - pos).Magnitude) or 0
+                        result.Instance = npc
+                        return true
+                    end
+                end
             end
+            return false
         end
+
+        if checkFolder(Workspace:FindFirstChild("NPCs")) then return end
+        checkFolder(Workspace)
     end)
+
     return result
 end
 
-function Detector.ScanAll()
+-- 6. Optional read-only CommF_ check (strictly EliteHunter Progress; never buys swords)
+function Detector.GetEliteProgressSafe(Config, Utils)
+    if not (Config and Config.UseRemoteCheck) then
+        return nil
+    end
+
+    if remoteCache.JobId == game.JobId and remoteCache.EliteProgress ~= nil then
+        return remoteCache.EliteProgress
+    end
+
+    local comm = Utils and Utils.GetCommF and Utils.GetCommF() or nil
+    if not comm then
+        return nil
+    end
+
+    local ok, res = pcall(function()
+        return comm:InvokeServer("EliteHunter", "Progress")
+    end)
+
+    if ok and res ~= nil then
+        remoteCache.JobId = game.JobId
+        remoteCache.EliteProgress = tostring(res)
+        return remoteCache.EliteProgress
+    end
+    return nil
+end
+
+-- Comprehensive scan aggregator
+function Detector.ScanAll(Config, Constants, Utils)
     local scanData = {
-        Fruits = Detector.ScanFruits(),
-        Bosses = Detector.ScanBosses(),
+        Fruits = Detector.ScanFruits(Config, Constants),
+        Bosses = Detector.ScanBosses(Config, Constants, Utils),
         Mirage = Config.DetectMirageIsland and Detector.ScanMirageIsland() or { Found = false },
-        FullMoon = Config.DetectFullMoon and Detector.ScanFullMoon() or { IsFullMoon = false },
-        SwordDealer = Config.DetectSwordDealer and Detector.ScanLegendarySwordDealer() or { Found = false },
+        FullMoon = Config.DetectFullMoon and Detector.ScanFullMoon(Constants, Config) or { IsFullMoon = false },
+        SwordDealer = Config.DetectSwordDealer and Detector.ScanLegendarySwordDealer(Utils) or { Found = false },
+        EliteProgress = Detector.GetEliteProgressSafe(Config, Utils),
         Timestamp = os.time(),
     }
 
@@ -968,254 +1555,237 @@ function Detector.ScanAll()
     return scanData
 end
 
------------------------------------------------------------------------
--- SECTION 5: NOTIFIER MODULE
------------------------------------------------------------------------
-local Notifier = {}
+return Detector
+end)()
 
-local function sendWebhook(webhookUrl, payload)
-    if not webhookUrl or webhookUrl == "" or not webhookUrl:find("discord") then
-        return false, "Invalid Discord Webhook URL"
-    end
-    local body = Utils.JsonEncode(payload)
-    local response, err = Utils.HttpRequest({
-        Url = webhookUrl,
-        Method = "POST",
-        Headers = { ["Content-Type"] = "application/json" },
-        Body = body,
-    })
-    return (response ~= nil), err
-end
+local Hop = (function()
+-- src/modules/hop.lua
+--[[
+    Blox Fruits Server Hopper Module (v2.3 Patched)
+    - Bug 1 fix: sortOrder=Asc + excludeFullGames=true, 7-page cap, shuffled candidate pool
+    - Bug 4 fix: in-memory serverPool cache (45s TTL), Retry-After header + escalating 429 backoff
+    - Saves Config.AutoHop = false to DeltaBlox_Config.json when AutoStayOnFind triggers
+    - Note: queue_on_teleport intentionally omitted (handled via Delta Auto Execute)
+]]
 
-function Notifier.TestWebhook(webhookUrl)
-    local payload = {
-        username = "Delta Blox Fruits Finder",
-        embeds = {
-            {
-                title = "✅ Webhook Connected Successfully!",
-                description = "Delta is running and connected to your Discord server.\nYou will receive instant alerts when rare fruits, bosses, or Mirage Island are found!",
-                color = 0x2ECC71,
-                fields = {
-                    { name = "🌊 Sea", value = tostring(Utils.GetCurrentSea()), inline = true },
-                    { name = "🆔 Current Server Job ID", value = string.format("`%s`", tostring(game.JobId)), inline = true },
-                },
-                footer = { text = "Delta Blox Fruits Finder • Redz Style" },
-                timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
-            }
-        }
-    }
-    return sendWebhook(webhookUrl, payload)
-end
+local TeleportService = game:GetService("TeleportService")
+local Players = game:GetService("Players")
+local HttpService = game:GetService("HttpService")
 
-function Notifier.NotifyFruit(fruit)
-    local placeId = game.PlaceId
-    local seaName = Constants.SeaNames[placeId] or ("Sea " .. tostring(Utils.GetCurrentSea()))
-    local joinScript = Utils.GetJoinScript(placeId, game.JobId)
-    local playerCount = #Players:GetPlayers()
-    local color = Constants.RarityColors[fruit.Rarity] or 0xE67E22
-
-    if Config.NotifyInGame then
-        Utils.Notify("🍎 Spawned Fruit: " .. fruit.Name, "Rarity: " .. fruit.RarityName .. " (" .. fruit.English .. ")", 7)
-    end
-    if Config.SoundAlert then
-        Utils.PlayAlertSound()
-    end
-
-    if Config.WebhookEnabled and Config.WebhookURL and Config.WebhookURL ~= "" then
-        local payload = {
-            username = "Delta Fruit Finder",
-            content = "@everyone 🚨 **A rare fruit has been found in this server!**",
-            embeds = {
-                {
-                    title = string.format("🍇 Fruit: %s (%s)", fruit.Name, fruit.English),
-                    description = string.format("**Rarity:** `%s` (Level %d/5)\n**Price:** $%s Beli\n**Current Distance:** %d m",
-                        fruit.RarityName, fruit.Rarity, tostring(fruit.Price), fruit.Distance or 0),
-                    color = color,
-                    fields = {
-                        { name = "🌊 Sea", value = seaName, inline = true },
-                        { name = "👥 Player Count", value = string.format("%d / 12", playerCount), inline = true },
-                        { name = "🆔 Server JobId", value = string.format("```%s```", tostring(game.JobId)), inline = false },
-                        { name = "⚡ Main Account Join Code (Roblox Console / Executor):", value = string.format("```lua\n%s\n```", joinScript), inline = false },
-                    },
-                    footer = { text = "Delta Blox Fruits Finder • Redz Hub Edition" },
-                    timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
-                }
-            }
-        }
-        task.spawn(function() sendWebhook(Config.WebhookURL, payload) end)
-    end
-end
-
-function Notifier.NotifyBoss(boss)
-    local placeId = game.PlaceId
-    local seaName = Constants.SeaNames[placeId] or ("Sea " .. tostring(Utils.GetCurrentSea()))
-    local joinScript = Utils.GetJoinScript(placeId, game.JobId)
-    local playerCount = #Players:GetPlayers()
-    local color = (boss.Type == "Elite") and Constants.SpecialColors.Elite or Constants.SpecialColors.Boss
-
-    if Config.NotifyInGame then
-        Utils.Notify("👑 Boss Detected: " .. boss.Name, "Type: " .. boss.Type .. " | Health: " .. tostring(boss.HealthPercent) .. "%", 6)
-    end
-    if Config.SoundAlert then
-        Utils.PlayAlertSound()
-    end
-
-    if Config.WebhookEnabled and Config.WebhookURL and Config.WebhookURL ~= "" then
-        local payload = {
-            username = "Delta Boss Finder",
-            content = "⚔️ **A boss has been detected in this server!**",
-            embeds = {
-                {
-                    title = string.format("👑 Boss: %s (%s)", boss.Name, boss.English or boss.Name),
-                    description = string.format("**Type:** `%s`\n**Health:** %d / %d (%d%%)",
-                        boss.Type, boss.Health, boss.MaxHealth, boss.HealthPercent),
-                    color = color,
-                    fields = {
-                        { name = "🌊 Sea", value = seaName, inline = true },
-                        { name = "👥 Player Count", value = string.format("%d / 12", playerCount), inline = true },
-                        { name = "🆔 Server JobId", value = string.format("```%s```", tostring(game.JobId)), inline = false },
-                        { name = "⚡ Main Account Join Code:", value = string.format("```lua\n%s\n```", joinScript), inline = false },
-                    },
-                    footer = { text = "Delta Blox Fruits Finder • Boss Tracker" },
-                    timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
-                }
-            }
-        }
-        task.spawn(function() sendWebhook(Config.WebhookURL, payload) end)
-    end
-end
-
-function Notifier.NotifyMirage(mirageData)
-    local placeId = game.PlaceId
-    local seaName = Constants.SeaNames[placeId] or "Sea 3"
-    local joinScript = Utils.GetJoinScript(placeId, game.JobId)
-
-    if Config.NotifyInGame then
-        Utils.Notify("🏝️ Mirage Island!", "Mirage Island has been found in the current server!", 10)
-    end
-    if Config.SoundAlert then Utils.PlayAlertSound() end
-
-    if Config.WebhookEnabled and Config.WebhookURL and Config.WebhookURL ~= "" then
-        local payload = {
-            username = "Delta Event Finder",
-            content = "@everyone 🏝️ **Rare Event: Mirage Island has appeared!**",
-            embeds = {
-                {
-                    title = "🏝️ Mirage Island is now active!",
-                    description = "The island is currently on the map, ready for the Race V4 lever and Gears!",
-                    color = Constants.SpecialColors.Mirage,
-                    fields = {
-                        { name = "🌊 Sea", value = seaName, inline = true },
-                        { name = "🆔 Job ID", value = string.format("```%s```", tostring(game.JobId)), inline = false },
-                        { name = "⚡ Main Account Join Code:", value = string.format("```lua\n%s\n```", joinScript), inline = false },
-                    },
-                    footer = { text = "Delta Blox Fruits Finder • Mirage Detector" },
-                    timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
-                }
-            }
-        }
-        task.spawn(function() sendWebhook(Config.WebhookURL, payload) end)
-    end
-end
-
-function Notifier.NotifyFullMoon(moonData)
-    local placeId = game.PlaceId
-    local joinScript = Utils.GetJoinScript(placeId, game.JobId)
-
-    if Config.NotifyInGame then
-        Utils.Notify("🌕 Full Moon!", "The moon is at 100% in the current server!", 10)
-    end
-    if Config.SoundAlert then Utils.PlayAlertSound() end
-
-    if Config.WebhookEnabled and Config.WebhookURL and Config.WebhookURL ~= "" then
-        local payload = {
-            username = "Delta Event Finder",
-            content = "🌕 **Full Moon (100%) in this server!**",
-            embeds = {
-                {
-                    title = "🌕 Full Moon (Active)",
-                    description = "Peak Full Moon is ready for Race V4 trials and the Mirage lever!",
-                    color = Constants.SpecialColors.FullMoon,
-                    fields = {
-                        { name = "🆔 Job ID", value = string.format("```%s```", tostring(game.JobId)), inline = false },
-                        { name = "⚡ Direct Join Code:", value = string.format("```lua\n%s\n```", joinScript), inline = false },
-                    },
-                    footer = { text = "Delta Blox Fruits Finder • Full Moon Detector" },
-                    timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
-                }
-            }
-        }
-        task.spawn(function() sendWebhook(Config.WebhookURL, payload) end)
-    end
-end
-
-function Notifier.NotifySwordDealer(dealerData)
-    local placeId = game.PlaceId
-    local joinScript = Utils.GetJoinScript(placeId, game.JobId)
-
-    if Config.NotifyInGame then
-        Utils.Notify("⚔️ Legendary Sword Dealer!", "Legendary Sword Dealer is available in Sea 2!", 8)
-    end
-    if Config.SoundAlert then Utils.PlayAlertSound() end
-
-    if Config.WebhookEnabled and Config.WebhookURL and Config.WebhookURL ~= "" then
-        local payload = {
-            username = "Delta Event Finder",
-            content = "⚔️ **The Legendary Sword Dealer is in this server (Sea 2)!**",
-            embeds = {
-                {
-                    title = "⚔️ Legendary Sword Dealer detected in Sea 2",
-                    description = "The dealer is selling one of the legendary swords (Shisui, Wando, Saddi)!",
-                    color = Constants.SpecialColors.SwordDealer,
-                    fields = {
-                        { name = "🆔 Job ID", value = string.format("```%s```", tostring(game.JobId)), inline = false },
-                        { name = "⚡ Main Account Join Code:", value = string.format("```lua\n%s\n```", joinScript), inline = false },
-                    },
-                    footer = { text = "Delta Blox Fruits Finder • Sword Dealer" },
-                    timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
-                }
-            }
-        }
-        task.spawn(function() sendWebhook(Config.WebhookURL, payload) end)
-    end
-end
-
------------------------------------------------------------------------
--- SECTION 6: SERVER HOPPER MODULE
------------------------------------------------------------------------
 local Hop = {}
 local isHoppingActive = false
 local currentHopThread = nil
+local retryThread = nil
+local retryScheduled = false
 local visitedServers = {}
+local historyLoaded = false
 local historyFileName = "DeltaBlox_HopCache.json"
+local MAX_CACHE_ENTRIES = 500
 
-local function loadHistory()
-    if readfile and isfile and isfile(historyFileName) then
-        pcall(function()
-            local content = readfile(historyFileName)
-            local data = Utils.JsonDecode(content)
-            if type(data) == "table" then
-                for k, v in pairs(data) do visitedServers[k] = v end
-            end
-        end)
+local serverPool = {}
+local serverPoolUpdatedAt = 0
+local serverPoolMeta = ""
+local savedCursor = nil
+local savedCursorAt = 0
+local CURSOR_TTL_SECONDS = 120
+
+local rateLimitUntil = 0
+local consecutive429 = 0
+
+local lastPlaceId = nil
+local lastConfig = nil
+local lastUtils = nil
+local teleportFailConn = nil
+
+local function getCacheTTL(Config)
+    local ttl = Config and tonumber(Config.HopCacheTTLSeconds)
+    if ttl and ttl > 0 then
+        return ttl
     end
-    if game.JobId and game.JobId ~= "" then
-        visitedServers[game.JobId] = true
+    return 1800
+end
+
+local function getPoolTTL(Config)
+    local ttl = Config and tonumber(Config.ServerPoolTTLSeconds)
+    if ttl and ttl >= 10 then
+        return ttl
+    end
+    return 45
+end
+
+local function clearPool(resetCursor)
+    table.clear(serverPool)
+    serverPoolUpdatedAt = 0
+    serverPoolMeta = ""
+    if resetCursor then
+        savedCursor = nil
+        savedCursorAt = 0
     end
 end
 
-local function saveHistory()
-    if writefile then
+local function pruneVisited(ttl)
+    local now = os.time()
+    local entries = {}
+    for k, v in pairs(visitedServers) do
+        if type(v) == "number" and (now - v) <= ttl then
+            entries[#entries + 1] = { Id = k, Time = v }
+        else
+            visitedServers[k] = nil
+        end
+    end
+
+    if #entries > MAX_CACHE_ENTRIES then
+        table.sort(entries, function(a, b) return a.Time > b.Time end)
+        for i = MAX_CACHE_ENTRIES + 1, #entries do
+            visitedServers[entries[i].Id] = nil
+        end
+    end
+end
+
+local function loadHistory(Utils, Config)
+    local now = os.time()
+    local ttl = getCacheTTL(Config)
+    if type(readfile) == "function" and type(isfile) == "function" then
+        local okExists, exists = pcall(isfile, historyFileName)
+        if okExists and exists then
+            pcall(function()
+                local content = readfile(historyFileName)
+                local data = Utils.JsonDecode(content)
+                if type(data) == "table" then
+                    for k, v in pairs(data) do
+                        if type(k) == "string" and type(v) == "number" and (now - v) <= ttl then
+                            visitedServers[k] = v
+                        end
+                    end
+                end
+            end)
+        end
+    end
+    pruneVisited(ttl)
+    if game.JobId and game.JobId ~= "" then
+        visitedServers[game.JobId] = now
+    end
+    historyLoaded = true
+end
+
+local function ensureHistoryLoaded(Utils, Config)
+    if not historyLoaded then
+        loadHistory(Utils, Config)
+    end
+end
+
+local function saveHistory(Utils)
+    if type(writefile) == "function" and Utils then
         pcall(function()
             writefile(historyFileName, Utils.JsonEncode(visitedServers))
         end)
     end
 end
 
-local function fetchServerList(placeId, cursor)
-    local url = string.format("https://games.roblox.com/v1/games/%s/servers/Public?sortOrder=Desc&limit=100", tostring(placeId))
+local function cancelRetry()
+    retryScheduled = false
+    if retryThread then
+        pcall(task.cancel, retryThread)
+        retryThread = nil
+    end
+end
+
+local function waitInterruptible(seconds)
+    local deadline = os.clock() + math.max(0, tonumber(seconds) or 0)
+    while isHoppingActive and os.clock() < deadline do
+        task.wait(0.25)
+    end
+end
+
+local function smartWait(seconds)
+    if isHoppingActive then
+        waitInterruptible(seconds)
+    else
+        task.wait(math.max(0, tonumber(seconds) or 0))
+    end
+end
+
+local function extractRetryAfter(headers)
+    if type(headers) ~= "table" then return nil end
+    for k, v in pairs(headers) do
+        if string.lower(tostring(k)) == "retry-after" then
+            local sec = tonumber(v)
+            if sec and sec > 0 then
+                return math.max(5, math.min(30, math.ceil(sec)))
+            end
+        end
+    end
+    return nil
+end
+
+local function shuffleList(list)
+    for i = #list, 2, -1 do
+        local j = math.random(1, i)
+        list[i], list[j] = list[j], list[i]
+    end
+end
+
+local function buildPoolMeta(placeId, Config)
+    local sortOrder = (Config and Config.ServerSortOrder == "Desc") and "Desc" or "Asc"
+    local excludeFull = (not Config or Config.ExcludeFullGames ~= false) and "true" or "false"
+    local reqMax = tonumber(Config and Config.MaxServerPlayers) or 9
+    local reqMin = tonumber(Config and Config.MinServerPlayers) or 2
+    return table.concat({ tostring(placeId), sortOrder, tostring(reqMin), tostring(reqMax), excludeFull }, "|")
+end
+
+local function popFromPool(Config, currentMeta)
+    if serverPoolMeta ~= currentMeta then
+        clearPool(true)
+        return nil
+    end
+    if #serverPool == 0 or (os.clock() - serverPoolUpdatedAt) > getPoolTTL(Config) then
+        clearPool(false)
+        return nil
+    end
+
+    while #serverPool > 0 do
+        local entry = table.remove(serverPool)
+        if entry and entry.id and entry.id ~= game.JobId and not visitedServers[entry.id] then
+            return entry.id, entry
+        end
+    end
+    return nil
+end
+
+function Hop.GetPoolCount()
+    return #serverPool
+end
+
+function Hop.ClearCache(Utils)
+    table.clear(visitedServers)
+    clearPool(true)
+    rateLimitUntil = 0
+    consecutive429 = 0
+    if game.JobId and game.JobId ~= "" then
+        visitedServers[game.JobId] = os.time()
+    end
+    historyLoaded = true
+    if type(delfile) == "function" and type(isfile) == "function" then
+        local okExists, exists = pcall(isfile, historyFileName)
+        if okExists and exists then
+            pcall(delfile, historyFileName)
+            return true
+        end
+    end
+    saveHistory(Utils)
+    return true
+end
+
+local function fetchServerList(placeId, Config, Utils, cursor)
+    local sortOrder = (Config and Config.ServerSortOrder == "Desc") and "Desc" or "Asc"
+    local excludeFull = (not Config or Config.ExcludeFullGames ~= false) and "true" or "false"
+
+    local url = string.format(
+        "https://games.roblox.com/v1/games/%s/servers/Public?sortOrder=%s&excludeFullGames=%s&limit=100",
+        tostring(placeId), sortOrder, excludeFull
+    )
     if cursor and cursor ~= "" then
-        url = url .. "&cursor=" .. tostring(cursor)
+        url = url .. "&cursor=" .. HttpService:UrlEncode(tostring(cursor))
     end
 
     local response, err = Utils.HttpRequest({
@@ -1224,94 +1794,254 @@ local function fetchServerList(placeId, cursor)
         Headers = { ["Content-Type"] = "application/json" },
     })
 
-    if not response or not response.Body then return nil, err end
+    if not response then
+        return nil, err or "Empty response", nil, nil
+    end
+
+    local status = tonumber(response.StatusCode)
+    if status == 429 then
+        local retryAfter = extractRetryAfter(response.Headers)
+        return nil, "Rate limited (HTTP 429)", 429, retryAfter
+    end
+    if (response.Success == false) or (status and (status < 200 or status >= 300)) then
+        return nil, "HTTP " .. tostring(status or "Error"), status, nil
+    end
+    if not response.Body then
+        return nil, "Empty response body", status, nil
+    end
+
     local data = Utils.JsonDecode(response.Body)
-    if not data or not data.data then return nil, "Invalid JSON" end
-    return data
+    if not data or type(data.data) ~= "table" then
+        return nil, "Invalid JSON received from Roblox API", status, nil
+    end
+
+    return data, nil, status, nil
 end
 
-function Hop.FindNextServer(placeId)
-    local cursor = nil
+function Hop.FindNextServer(placeId, Config, Utils)
+    ensureHistoryLoaded(Utils, Config)
+    pruneVisited(getCacheTTL(Config))
+
+    local currentMeta = buildPoolMeta(placeId, Config)
+    local pooledId, pooledSrv = popFromPool(Config, currentMeta)
+    if pooledId then
+        return pooledId, pooledSrv
+    end
+
+    local cooldownLeft = rateLimitUntil - os.clock()
+    if cooldownLeft > 0 then
+        return nil, string.format("Rate limited (cooldown %ds)", math.ceil(cooldownLeft))
+    end
+
+    local reqMax = tonumber(Config.MaxServerPlayers) or 9
+    local reqMin = tonumber(Config.MinServerPlayers) or 2
+    local maxAttempts = math.max(1, math.min(7, math.floor(tonumber(Config.HopMaxPages) or 7)))
     local attempts = 0
-    local maxAttempts = 3
+    local non429Errors = 0
+    local wrappedAround = false
 
     while attempts < maxAttempts do
         attempts = attempts + 1
-        local serverData = fetchServerList(placeId, cursor)
-        if serverData and serverData.data then
+        local cursor = nil
+        if savedCursor and savedCursor ~= "" and (os.clock() - savedCursorAt) <= CURSOR_TTL_SECONDS then
+            cursor = savedCursor
+        else
+            savedCursor = nil
+        end
+
+        local serverData, errMsg, status, retryAfter = fetchServerList(placeId, Config, Utils, cursor)
+        if not serverData then
+            if status == 429 then
+                consecutive429 = consecutive429 + 1
+                local waitSec = retryAfter
+                if not waitSec then
+                    if consecutive429 == 1 then
+                        waitSec = 6
+                    elseif consecutive429 == 2 then
+                        waitSec = 12
+                    else
+                        waitSec = 20
+                    end
+                end
+                rateLimitUntil = os.clock() + waitSec
+                return nil, string.format("Rate limited (HTTP 429) - wait %ds", math.ceil(waitSec))
+            end
+
+            non429Errors = non429Errors + 1
+            if non429Errors >= 2 then
+                return nil, errMsg or "Network error fetching server list"
+            end
+            smartWait(1.5)
+        else
+            consecutive429 = 0
+            rateLimitUntil = 0
+            non429Errors = 0
+
+            local nextCursor = serverData.nextPageCursor
+            if nextCursor and nextCursor ~= "" then
+                savedCursor = nextCursor
+                savedCursorAt = os.clock()
+            else
+                savedCursor = nil
+                savedCursorAt = 0
+            end
+
+            local candidates = {}
+            local seen = {}
             for _, srv in ipairs(serverData.data) do
                 local srvId = srv.id
                 local playing = tonumber(srv.playing) or 0
-                if srvId ~= game.JobId and not visitedServers[srvId] then
-                    if playing < (Config.MaxServerPlayers or 11) and playing >= (Config.MinServerPlayers or 1) then
-                        return srvId, srv
+                local maxCap = tonumber(srv.maxPlayers) or 12
+                local allowedMax = math.min(reqMax, maxCap - 1)
+
+                if srvId and srvId ~= "" and srvId ~= game.JobId and not visitedServers[srvId] and not seen[srvId] then
+                    if playing >= reqMin and playing <= allowedMax and playing < maxCap then
+                        seen[srvId] = true
+                        candidates[#candidates + 1] = {
+                            id = srvId,
+                            playing = playing,
+                            maxPlayers = maxCap,
+                        }
                     end
                 end
             end
-            cursor = serverData.nextPageCursor
-            if not cursor or cursor == "" then
-                visitedServers = {}
-                visitedServers[game.JobId] = true
-                cursor = nil
+
+            if #candidates > 0 then
+                shuffleList(candidates)
+                serverPool = candidates
+                serverPoolUpdatedAt = os.clock()
+                serverPoolMeta = currentMeta
+                local chosen = table.remove(serverPool)
+                return chosen.id, chosen
+            end
+
+            if not nextCursor or nextCursor == "" then
+                if #serverData.data > 0 and not wrappedAround then
+                    wrappedAround = true
+                    table.clear(visitedServers)
+                    clearPool(true)
+                    if game.JobId and game.JobId ~= "" then
+                        visitedServers[game.JobId] = os.time()
+                    end
+                    saveHistory(Utils)
+                    smartWait(1.2)
+                else
+                    break
+                end
+            else
+                smartWait(1.2)
             end
         end
-        task.wait(1)
     end
+
     return nil, "No available server found"
 end
 
-function Hop.TeleportToJobId(placeId, targetJobId)
+function Hop.TeleportToJobId(placeId, targetJobId, Utils)
     local player = Players.LocalPlayer
-    if not player then return false end
+    if not player then return false, "Missing LocalPlayer" end
 
-    visitedServers[targetJobId] = true
-    saveHistory()
+    cancelRetry()
+    visitedServers[targetJobId] = os.time()
+    pruneVisited(getCacheTTL(lastConfig))
+    saveHistory(Utils)
 
-    Utils.Notify("Delta Hopper", "Switching to server: " .. string.sub(targetJobId, 1, 8) .. "...", 4)
+    Utils.Notify("Delta Hopper", "Switching to server: " .. string.sub(tostring(targetJobId), 1, 8) .. "...", 4)
+
     local success, err = pcall(function()
         TeleportService:TeleportToPlaceInstance(placeId, targetJobId, player)
     end)
-    return success, err
-end
 
-function Hop.HopOnce(placeId)
-    local targetId = Hop.FindNextServer(placeId)
-    if targetId then
-        return Hop.TeleportToJobId(placeId, targetId)
-    else
-        Utils.Notify("Delta Hopper", "No available server found. Retrying...", 3)
-        return false, "No server found"
+    if not success then
+        warn("[DeltaHopper] Teleport failed: " .. tostring(err))
+        return false, err
     end
+    return true
 end
 
-function Hop.StartAutoHop(placeId, scanCallback)
+function Hop.HopOnce(placeId, Config, Utils)
+    lastPlaceId = placeId or game.PlaceId
+    lastConfig = Config or lastConfig
+    lastUtils = Utils or lastUtils
+
+    if not lastConfig or not lastUtils then
+        return false, "Missing Config or Utils"
+    end
+
+    local targetId, errMsg = Hop.FindNextServer(lastPlaceId, lastConfig, lastUtils)
+    if targetId then
+        return Hop.TeleportToJobId(lastPlaceId, targetId, lastUtils)
+    end
+
+    lastUtils.Notify("Delta Hopper", tostring(errMsg or "No available server found."), 4)
+    return false, errMsg or "No server found"
+end
+
+local function ensureFailListener()
+    if teleportFailConn then return end
+    teleportFailConn = TeleportService.TeleportInitFailed:Connect(function(failedPlayer, _, errorMessage)
+        if failedPlayer and failedPlayer ~= Players.LocalPlayer then return end
+        warn("[DeltaHopper] Teleport Init Failed: " .. tostring(errorMessage))
+        if isHoppingActive and not retryScheduled and lastConfig and lastUtils then
+            retryScheduled = true
+            retryThread = task.delay(2, function()
+                retryScheduled = false
+                retryThread = nil
+                if isHoppingActive and lastConfig and lastUtils then
+                    Hop.HopOnce(lastPlaceId or game.PlaceId, lastConfig, lastUtils)
+                end
+            end)
+        end
+    end)
+end
+
+function Hop.StartAutoHop(placeId, Config, Utils, scanCallback, onStopCallback)
     if isHoppingActive then return end
     isHoppingActive = true
-    loadHistory()
+    lastPlaceId = placeId or game.PlaceId
+    lastConfig = Config
+    lastUtils = Utils
+    loadHistory(Utils, Config)
+    ensureFailListener()
 
-    currentHopThread = Session.Spawn(function()
-        while isHoppingActive and Session.Alive do
-            local scanResult = scanCallback and scanCallback()
+    currentHopThread = task.spawn(function()
+        while isHoppingActive do
+            local scanResult = nil
+            if scanCallback then
+                local okScan, resOrErr = pcall(scanCallback)
+                if okScan then
+                    scanResult = resOrErr
+                else
+                    warn("[DeltaHopper] Scan callback error: " .. tostring(resOrErr))
+                end
+            end
+
+            if not isHoppingActive then break end
+
             if scanResult and scanResult.HasTarget and Config.AutoStayOnFind then
                 isHoppingActive = false
+                Config.AutoHop = false
+                if Utils and Utils.SaveConfig then
+                    Utils.SaveConfig(Config)
+                end
+                cancelRetry()
+                if onStopCallback then
+                    pcall(onStopCallback, "found")
+                end
                 Utils.PlayAlertSound()
-                Utils.Notify("Rare Find! 🎯", "A target was found. Auto Hop has stopped to keep this server available.", 8)
+                Utils.Notify("Rare Find! 🎯", "Target found. Auto Hop stopped to hold this server.", 8)
                 break
             end
 
-            local delayTime = Config.HopDelay or 5
-            for i = delayTime, 1, -1 do
-                if not isHoppingActive or not Session.Alive then break end
-                task.wait(1)
-            end
+            waitInterruptible(tonumber(Config.HopDelay) or 8)
+            if not isHoppingActive then break end
 
-            if not isHoppingActive or not Session.Alive then break end
-
-            local ok = Hop.HopOnce(placeId)
+            local ok = Hop.HopOnce(lastPlaceId, Config, Utils)
             if not ok then
-                task.wait(3)
+                local cooldownLeft = rateLimitUntil - os.clock()
+                waitInterruptible(cooldownLeft > 0 and math.max(3, cooldownLeft) or 3)
             else
-                task.wait(15)
+                waitInterruptible(15)
             end
         end
     end)
@@ -1319,6 +2049,7 @@ end
 
 function Hop.StopAutoHop()
     isHoppingActive = false
+    cancelRetry()
     if currentHopThread then
         pcall(task.cancel, currentHopThread)
         currentHopThread = nil
@@ -1329,47 +2060,429 @@ function Hop.IsHopping()
     return isHoppingActive
 end
 
--- Registered so a re-execution can stop the old hopper immediately
-Session.Hop = Hop
-
-Session.TrackConnection(TeleportService.TeleportInitFailed:Connect(function(player, result, msg)
-    if isHoppingActive and Session.Alive then
-        task.wait(2)
-        Hop.HopOnce(game.PlaceId)
+function Hop.Destroy()
+    Hop.StopAutoHop()
+    if teleportFailConn then
+        pcall(function() teleportFailConn:Disconnect() end)
+        teleportFailConn = nil
     end
-end))
+end
 
------------------------------------------------------------------------
--- SECTION 7: USER INTERFACE (REDZ HUB STYLE - DELTA MOBILE PATCH v2)
------------------------------------------------------------------------
+return Hop
+end)()
+
+local Notifier = (function()
+-- src/modules/notifier.lua
+--[[
+    Blox Fruits Notifier Module (v2.3 Patched)
+    - Validates trimmed Discord Webhook URL (hostname + /api/webhooks/<id>/<token>)
+    - Checks HTTP response.StatusCode (200..299) & response.Success (detects 400/404/429)
+    - Uses Utils.FormatNumber for Beli/HP & live Utils.GetMaxPlayers()
+    - Anti-spam cooldown per JobId::TargetKey
+]]
+
+local Players = game:GetService("Players")
+
+local Notifier = {}
+
+local sentCache = {}
+
+local function trimStr(val, Utils)
+    if Utils and Utils.Trim then
+        return Utils.Trim(val)
+    end
+    return tostring(val or ""):gsub("^%s+", ""):gsub("%s+$", "")
+end
+
+local function fmtNum(val, Utils)
+    if Utils and Utils.FormatNumber then
+        return Utils.FormatNumber(val)
+    end
+    return tostring(val or 0)
+end
+
+local function maxPlayers(Utils)
+    if Utils and Utils.GetMaxPlayers then
+        return Utils.GetMaxPlayers()
+    end
+    return 12
+end
+
+function Notifier.IsValidWebhookURL(webhookUrl, Utils)
+    local url = trimStr(webhookUrl, Utils)
+    if url == "" then return false, url end
+    local lower = url:lower()
+    local host = lower:match("^https://([^/%?]+)")
+    if not host then return false, url end
+    local validHost = (host == "discord.com"
+        or host == "discordapp.com"
+        or host == "canary.discord.com"
+        or host == "ptb.discord.com"
+        or host == "canary.discordapp.com"
+        or host == "ptb.discordapp.com")
+    if not validHost then return false, url end
+    if not lower:match("^https://[^/]+/api/webhooks/%d+/[^/%s]+") then
+        return false, url
+    end
+    return true, url
+end
+
+local function canNotify(key, cooldownSeconds)
+    local now = os.time()
+    local cd = tonumber(cooldownSeconds) or 120
+    local cacheKey = tostring(game.JobId) .. "::" .. tostring(key)
+    local last = sentCache[cacheKey]
+    if last and (now - last) < cd then
+        return false
+    end
+    sentCache[cacheKey] = now
+    return true
+end
+
+function Notifier.ResetCooldowns()
+    table.clear(sentCache)
+end
+
+local function sendWebhook(webhookUrl, payload, Utils)
+    local valid, url = Notifier.IsValidWebhookURL(webhookUrl, Utils)
+    if not valid then
+        return false, "Invalid or empty Discord Webhook URL"
+    end
+
+    local body = Utils.JsonEncode(payload)
+    local response, err = Utils.HttpRequest({
+        Url = url,
+        Method = "POST",
+        Headers = { ["Content-Type"] = "application/json" },
+        Body = body,
+    })
+
+    if not response then
+        warn("[Notifier] Failed to send webhook: " .. tostring(err))
+        return false, err
+    end
+
+    local status = tonumber(response.StatusCode)
+    if (response.Success == false) or (status and (status < 200 or status >= 300)) then
+        local msg = (status == 429) and "Rate limited (HTTP 429)" or ("HTTP " .. tostring(status or "Error"))
+        warn("[Notifier] Discord rejected webhook: " .. msg)
+        return false, msg
+    end
+
+    return true
+end
+
+function Notifier.TestWebhook(webhookUrl, Utils)
+    local payload = {
+        username = "Delta Blox Fruits Finder",
+        embeds = {
+            {
+                title = "✅ Webhook Connection Test Successful!",
+                description = "Delta is connected to your Discord server and ready for alerts.",
+                color = 0x2ECC71,
+                fields = {
+                    { name = "🎮 Place ID", value = string.format("`%s`", tostring(game.PlaceId)), inline = true },
+                    { name = "🆔 Server Job ID", value = string.format("`%s`", tostring(game.JobId)), inline = true },
+                },
+                footer = { text = "Delta Blox Fruits Finder • v2.3" },
+                timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+            }
+        }
+    }
+    return sendWebhook(webhookUrl, payload, Utils)
+end
+
+function Notifier.NotifyFruit(fruit, Config, Constants, Utils)
+    if not canNotify("fruit::" .. tostring(fruit.BaseName or fruit.Name), Config.AlertCooldownSeconds) then
+        return false
+    end
+
+    local placeId = game.PlaceId
+    local seaName = Constants.SeaNames[placeId] or ("Sea " .. tostring(Utils.GetCurrentSea()))
+    local joinScript = Utils.GetJoinScript(placeId, game.JobId)
+    local playerCount = #Players:GetPlayers()
+    local cap = maxPlayers(Utils)
+    local color = Constants.RarityColors[fruit.Rarity] or 0xE67E22
+
+    if Config.NotifyInGame then
+        Utils.Notify("🍎 Spawned Fruit: " .. fruit.Name, "Rarity: " .. fruit.RarityName .. " | " .. tostring(fruit.Distance or 0) .. "m", 7)
+    end
+    if Config.SoundAlert then
+        Utils.PlayAlertSound()
+    end
+
+    local okUrl = Notifier.IsValidWebhookURL(Config.WebhookURL, Utils)
+    if Config.WebhookEnabled and okUrl then
+        local payload = {
+            username = "Delta Fruit Finder",
+            content = "@everyone 🚨 **A fruit matching your filter spawned!**",
+            embeds = {
+                {
+                    title = string.format("🍇 Fruit: %s", fruit.Name),
+                    description = string.format("**Rarity:** `%s` (Tier %d/5)\n**Price:** $%s Beli\n**Distance:** %d m",
+                        fruit.RarityName, fruit.Rarity, fmtNum(fruit.Price, Utils), fruit.Distance or 0),
+                    color = color,
+                    fields = {
+                        { name = "🌊 Sea", value = seaName, inline = true },
+                        { name = "👥 Players", value = string.format("%d / %d", playerCount, cap), inline = true },
+                        { name = "🆔 Server JobId", value = string.format("```%s```", tostring(game.JobId)), inline = false },
+                        { name = "⚡ Direct Join Code:", value = string.format("```lua\n%s\n```", joinScript), inline = false },
+                    },
+                    footer = { text = "Delta Blox Fruits Finder • v2.3" },
+                    timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+                }
+            }
+        }
+        task.spawn(function() sendWebhook(Config.WebhookURL, payload, Utils) end)
+    end
+    return true
+end
+
+function Notifier.NotifyBoss(boss, Config, Constants, Utils)
+    if not canNotify("boss::" .. tostring(boss.Name), Config.AlertCooldownSeconds) then
+        return false
+    end
+
+    local placeId = game.PlaceId
+    local seaName = Constants.SeaNames[placeId] or ("Sea " .. tostring(Utils.GetCurrentSea()))
+    local joinScript = Utils.GetJoinScript(placeId, game.JobId)
+    local playerCount = #Players:GetPlayers()
+    local cap = maxPlayers(Utils)
+    local color = (boss.Type == "Elite") and Constants.SpecialColors.Elite or Constants.SpecialColors.Boss
+
+    if Config.NotifyInGame then
+        Utils.Notify("👑 Boss: " .. boss.Name, "Type: " .. boss.Type .. " | HP: " .. tostring(boss.HealthPercent) .. "%", 6)
+    end
+    if Config.SoundAlert then
+        Utils.PlayAlertSound()
+    end
+
+    local okUrl = Notifier.IsValidWebhookURL(Config.WebhookURL, Utils)
+    if Config.WebhookEnabled and okUrl then
+        local payload = {
+            username = "Delta Boss Finder",
+            content = "⚔️ **An active boss has been detected!**",
+            embeds = {
+                {
+                    title = string.format("👑 Boss: %s", boss.Name),
+                    description = string.format("**Type:** `%s`\n**Health:** %s / %s (%d%%)\n**Distance:** %d m",
+                        boss.Type, fmtNum(boss.Health, Utils), fmtNum(boss.MaxHealth, Utils), boss.HealthPercent, boss.Distance or 0),
+                    color = color,
+                    fields = {
+                        { name = "🌊 Sea", value = seaName, inline = true },
+                        { name = "👥 Players", value = string.format("%d / %d", playerCount, cap), inline = true },
+                        { name = "🆔 Server JobId", value = string.format("```%s```", tostring(game.JobId)), inline = false },
+                        { name = "⚡ Direct Join Code:", value = string.format("```lua\n%s\n```", joinScript), inline = false },
+                    },
+                    footer = { text = "Delta Blox Fruits Finder • v2.3" },
+                    timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+                }
+            }
+        }
+        task.spawn(function() sendWebhook(Config.WebhookURL, payload, Utils) end)
+    end
+    return true
+end
+
+function Notifier.NotifyMirage(mirageData, Config, Constants, Utils)
+    local eventName = (mirageData and mirageData.Name) or "Mirage Island"
+    if not canNotify("event::" .. eventName, Config.AlertCooldownSeconds) then
+        return false
+    end
+
+    local placeId = game.PlaceId
+    local seaName = Constants.SeaNames[placeId] or "Sea 3"
+    local joinScript = Utils.GetJoinScript(placeId, game.JobId)
+    local color = (mirageData and mirageData.Type == "Kitsune")
+        and Constants.SpecialColors.Kitsune
+        or Constants.SpecialColors.Mirage
+    local distText = (mirageData and mirageData.Distance and mirageData.Distance > 0)
+        and (" (" .. tostring(mirageData.Distance) .. "m)") or ""
+
+    if Config.NotifyInGame then
+        Utils.Notify("🏝️ " .. eventName .. "!", eventName .. " detected" .. distText .. "!", 10)
+    end
+    if Config.SoundAlert then Utils.PlayAlertSound() end
+
+    local okUrl = Notifier.IsValidWebhookURL(Config.WebhookURL, Utils)
+    if Config.WebhookEnabled and okUrl then
+        local payload = {
+            username = "Delta Event Finder",
+            content = "@everyone 🏝️ **Rare Event: " .. eventName .. " appeared!**",
+            embeds = {
+                {
+                    title = "🏝️ " .. eventName .. " is active!",
+                    description = "Event island detected on the current server map." .. distText,
+                    color = color,
+                    fields = {
+                        { name = "🌊 Sea", value = seaName, inline = true },
+                        { name = "🆔 Job ID", value = string.format("```%s```", tostring(game.JobId)), inline = false },
+                        { name = "⚡ Direct Join Code:", value = string.format("```lua\n%s\n```", joinScript), inline = false },
+                    },
+                    footer = { text = "Delta Blox Fruits Finder • v2.3" },
+                    timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+                }
+            }
+        }
+        task.spawn(function() sendWebhook(Config.WebhookURL, payload, Utils) end)
+    end
+    return true
+end
+
+function Notifier.NotifyFullMoon(moonData, Config, Constants, Utils)
+    if not canNotify("event::FullMoon", Config.AlertCooldownSeconds) then
+        return false
+    end
+
+    local placeId = game.PlaceId
+    local seaName = Constants.SeaNames[placeId] or "Blox Fruits"
+    local joinScript = Utils.GetJoinScript(placeId, game.JobId)
+    local desc = (moonData and moonData.Description) or "Full Moon Active"
+
+    if Config.NotifyInGame then
+        Utils.Notify("🌕 Full Moon!", desc, 10)
+    end
+    if Config.SoundAlert then Utils.PlayAlertSound() end
+
+    local okUrl = Notifier.IsValidWebhookURL(Config.WebhookURL, Utils)
+    if Config.WebhookEnabled and okUrl then
+        local payload = {
+            username = "Delta Event Finder",
+            content = "🌕 **" .. desc .. " in this server!**",
+            embeds = {
+                {
+                    title = "🌕 " .. desc,
+                    description = "Ready for Race V4 trials and Mirage resonance!",
+                    color = Constants.SpecialColors.FullMoon,
+                    fields = {
+                        { name = "🌊 Sea", value = seaName, inline = true },
+                        { name = "🆔 Job ID", value = string.format("```%s```", tostring(game.JobId)), inline = false },
+                        { name = "⚡ Direct Join Code:", value = string.format("```lua\n%s\n```", joinScript), inline = false },
+                    },
+                    footer = { text = "Delta Blox Fruits Finder • v2.3" },
+                    timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+                }
+            }
+        }
+        task.spawn(function() sendWebhook(Config.WebhookURL, payload, Utils) end)
+    end
+    return true
+end
+
+function Notifier.NotifySwordDealer(dealerData, Config, Constants, Utils)
+    if not canNotify("event::SwordDealer", Config.AlertCooldownSeconds) then
+        return false
+    end
+
+    local placeId = game.PlaceId
+    local joinScript = Utils.GetJoinScript(placeId, game.JobId)
+    local distText = (dealerData and dealerData.Distance and dealerData.Distance > 0)
+        and (" (" .. tostring(dealerData.Distance) .. "m)") or ""
+
+    if Config.NotifyInGame then
+        Utils.Notify("⚔️ Legendary Sword Dealer!", "Available in Sea 2 (Saishi / Oroshi / Shizu)" .. distText, 8)
+    end
+    if Config.SoundAlert then Utils.PlayAlertSound() end
+
+    local okUrl = Notifier.IsValidWebhookURL(Config.WebhookURL, Utils)
+    if Config.WebhookEnabled and okUrl then
+        local payload = {
+            username = "Delta Event Finder",
+            content = "⚔️ **Legendary Sword Dealer is in this server (Sea 2)!**",
+            embeds = {
+                {
+                    title = "⚔️ Legendary Sword Dealer detected",
+                    description = "Sells one of the legendary swords: **Saishi, Oroshi, or Shizu** (2,000,000 Beli)." .. distText,
+                    color = Constants.SpecialColors.SwordDealer,
+                    fields = {
+                        { name = "🆔 Job ID", value = string.format("```%s```", tostring(game.JobId)), inline = false },
+                        { name = "⚡ Direct Join Code:", value = string.format("```lua\n%s\n```", joinScript), inline = false },
+                    },
+                    footer = { text = "Delta Blox Fruits Finder • v2.3" },
+                    timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+                }
+            }
+        }
+        task.spawn(function() sendWebhook(Config.WebhookURL, payload, Utils) end)
+    end
+    return true
+end
+
+return Notifier
+end)()
+
+local UI = (function()
+-- src/modules/ui.lua
+--[[
+    Blox Fruits UI Module - Redz Hub Style (Delta Mobile v2.3 Patched)
+    - Persists Config to DeltaBlox_Config.json + Server Sort (Asc/Desc) & Reset Config buttons
+    - gethui() -> CoreGui -> PlayerGui safe parenting chain
+    - 3-state Fruit Filter cycler (RareOnly -> MythicalOnly -> All) synced with NotifyAllFruits
+    - Non-blocking Scan Now with debounce & live-instance position TP resolution
+    - Mirage / Kitsune Island TP card when position/instance exists
+    - Clear Hop Cache & Unload Script buttons + live Players.MaxPlayers counter
+    - Narrow-phone responsive sidebar truncation, auto-sized helpCard, clipped TextBox
+    - Full connection tracking & clean Destroy() (0 ghost listeners on re-execute)
+]]
+
+local Players = game:GetService("Players")
+
 local UI = {}
 
---[[
-    Parents the ScreenGui using the safest Delta-mobile chain:
-        1) gethui()                      (executor hidden UI - first choice)
-        2) CoreGui                       (often blocked on Android)
-        3) Players.LocalPlayer.PlayerGui (always allowed fallback)
-    Silent failures are detected too: if the Parent does not stick we move
-    to the next candidate instead of leaving an invisible GUI behind.
-]]
-local function parentScreenGui(gui)
-    for _, candidate in ipairs(getGuiParents()) do
-        local ok = pcall(function()
-            gui.Parent = candidate
-        end)
+local CoreGui = nil
+pcall(function()
+    CoreGui = game:GetService("CoreGui")
+end)
+
+local GUI_NAME = "DeltaBloxFruitsFinder"
+
+local function isInstance(value)
+    if value == nil then return false end
+    local ok, name = pcall(function() return value.Name end)
+    return ok and type(name) == "string"
+end
+
+function UI.GetGuiParents()
+    local parents = {}
+    local seen = {}
+
+    local function add(obj)
+        if obj == nil or seen[obj] then return end
+        seen[obj] = true
+        if isInstance(obj) and type(obj.FindFirstChild) == "function" then
+            parents[#parents + 1] = obj
+        end
+    end
+
+    if type(gethui) == "function" then
+        local ok, hidden = pcall(gethui)
+        if ok then add(hidden) end
+    end
+
+    add(CoreGui)
+
+    local okPlayer, playerGui = pcall(function()
+        local localPlayer = Players.LocalPlayer
+        if not localPlayer then return nil end
+        return localPlayer:FindFirstChild("PlayerGui") or localPlayer:WaitForChild("PlayerGui", 10)
+    end)
+    if okPlayer then add(playerGui) end
+
+    return parents
+end
+
+function UI.ParentScreenGui(gui)
+    for _, candidate in ipairs(UI.GetGuiParents()) do
+        local ok = pcall(function() gui.Parent = candidate end)
         if ok and gui.Parent == candidate then
             return candidate
         end
     end
 
-    -- Last resort: straight into PlayerGui (never blocked by Roblox)
     local ok = pcall(function()
-        local localPlayer = game:GetService("Players").LocalPlayer
-        local playerGui = localPlayer:FindFirstChild("PlayerGui")
-        if not playerGui then
-            playerGui = localPlayer:WaitForChild("PlayerGui", 10)
-        end
-        gui.Parent = playerGui
+        local localPlayer = Players.LocalPlayer
+        local pg = localPlayer:FindFirstChild("PlayerGui") or localPlayer:WaitForChild("PlayerGui", 10)
+        gui.Parent = pg
     end)
     if ok and gui.Parent then
         return gui.Parent
@@ -1377,37 +2490,120 @@ local function parentScreenGui(gui)
     return nil
 end
 
-function UI.Create()
-    -- 1) ScreenGui (Delta mobile safe injection) ---------------------
+function UI.DestroyOldGuis()
+    for _, parent in ipairs(UI.GetGuiParents()) do
+        local guard = 0
+        local target = parent:FindFirstChild(GUI_NAME, true)
+        while target and guard < 8 do
+            guard = guard + 1
+            pcall(function() target:Destroy() end)
+            target = parent:FindFirstChild(GUI_NAME, true)
+        end
+
+        local floatGuard = 0
+        local floatLeftover = parent:FindFirstChild("DeltaFloatBtn", true)
+        while floatLeftover and floatGuard < 8 do
+            floatGuard = floatGuard + 1
+            pcall(function() floatLeftover:Destroy() end)
+            floatLeftover = parent:FindFirstChild("DeltaFloatBtn", true)
+        end
+    end
+end
+
+local resultConnections = {}
+local function clearResultConnections()
+    for _, conn in ipairs(resultConnections) do
+        pcall(function() conn:Disconnect() end)
+    end
+    table.clear(resultConnections)
+end
+
+local function resolveFruitFilterMode(Config)
+    if Config.NotifyAllFruits or Config.FruitFilter == "All" then
+        return "All"
+    elseif Config.FruitFilter == "MythicalOnly" or Config.MinFruitRarity == 5 then
+        return "MythicalOnly"
+    end
+    return "RareOnly"
+end
+
+local function applyFruitFilterMode(Config, mode)
+    if mode == "All" then
+        Config.FruitFilter = "All"
+        Config.MinFruitRarity = 1
+        Config.NotifyAllFruits = true
+    elseif mode == "MythicalOnly" then
+        Config.FruitFilter = "MythicalOnly"
+        Config.MinFruitRarity = 5
+        Config.NotifyAllFruits = false
+    else
+        Config.FruitFilter = "RareOnly"
+        Config.MinFruitRarity = 4
+        Config.NotifyAllFruits = false
+    end
+end
+
+local function resolveLiveTargetPosition(targetInstance, fallbackPos, Utils, checkAlive)
+    if targetInstance then
+        local okParent, parent = pcall(function() return targetInstance.Parent end)
+        if not okParent or parent == nil then
+            return nil, "gone"
+        end
+        if checkAlive then
+            local okAlive, dead = pcall(function()
+                local hum = targetInstance:FindFirstChildOfClass("Humanoid")
+                return hum and hum.Health <= 0
+            end)
+            if okAlive and dead then
+                return nil, "dead"
+            end
+        end
+        local livePos = Utils and Utils.GetInstancePosition and Utils.GetInstancePosition(targetInstance) or nil
+        if typeof(livePos) == "Vector3" then
+            return livePos, nil
+        end
+    end
+    if typeof(fallbackPos) == "Vector3" then
+        return fallbackPos, nil
+    end
+    return nil, "nopos"
+end
+
+function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
+    UI.DestroyOldGuis()
+    clearResultConnections()
+
+    local connections = {}
+    local function trackConn(conn)
+        if conn then connections[#connections + 1] = conn end
+        return conn
+    end
+
     local ScreenGui = Instance.new("ScreenGui")
     ScreenGui.Name = GUI_NAME
-    ScreenGui.ResetOnSpawn = false          -- survives respawn / death
+    ScreenGui.ResetOnSpawn = false
     ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-    ScreenGui.DisplayOrder = 999999         -- above game buttons & other hubs
-    ScreenGui.IgnoreGuiInset = true         -- draw over the mobile top inset
+    ScreenGui.DisplayOrder = 999999
+    ScreenGui.IgnoreGuiInset = true
     ScreenGui.Enabled = true
 
-    -- Optional properties: safe-set because old engines may not support them
     pcall(function() ScreenGui.ClipToDeviceSafeArea = false end)
     pcall(function() ScreenGui.OnTopOfCoreBlur = true end)
 
-    local chosenParent = parentScreenGui(ScreenGui)
-    if not chosenParent then
+    local parent = UI.ParentScreenGui(ScreenGui)
+    if not parent then
         warn("[DeltaBlox UI] Could not parent the ScreenGui in any GUI container!")
         return nil
     end
-    Session.ScreenGui = ScreenGui
 
-    -- 2) Responsive mobile window size (base 440x285) -----------------
     local viewport = Utils.GetViewport()
-    local BASE_W, BASE_H = 440, 285
+    local BASE_W, BASE_H = 440, 295
     local fitScale = 1
     if viewport.X > 40 and viewport.Y > 40 then
         fitScale = math.min(1, (viewport.X - 16) / BASE_W, (viewport.Y - 16) / BASE_H)
     end
-    if fitScale < 0.7 then
-        fitScale = 0.7 -- never shrink below readability on tiny screens
-    end
+    if fitScale < 0.7 then fitScale = 0.7 end
+
     local WIN_W = math.floor(BASE_W * fitScale)
     local WIN_H = math.floor(BASE_H * fitScale)
     local startX = math.max(8, math.floor((viewport.X - WIN_W) / 2))
@@ -1422,7 +2618,7 @@ function UI.Create()
     local C_GREEN = Color3.fromRGB(46, 204, 113)
     local C_GRAY = Color3.fromRGB(60, 65, 80)
 
-    -- 3) Floating apple button: 52x52, ZIndex 1000, touch draggable ----
+    -- 1. Floating Toggle Button (52x52, multitouch-safe draggable)
     local FloatButton = Instance.new("ImageButton")
     FloatButton.Name = "DeltaFloatBtn"
     FloatButton.Size = UDim2.new(0, 52, 0, 52)
@@ -1435,7 +2631,6 @@ function UI.Create()
     FloatButton.Parent = ScreenGui
 
     Instance.new("UICorner", FloatButton).CornerRadius = UDim.new(0, 26)
-
     local FloatStroke = Instance.new("UIStroke")
     FloatStroke.Color = C_ACCENT
     FloatStroke.Thickness = 2
@@ -1454,7 +2649,7 @@ function UI.Create()
 
     local floatDrag = Utils.MakeDraggable(FloatButton, FloatButton, true)
 
-    -- 4) Main window: 440x285, draggable by its top bar -----------------
+    -- 2. Main Window
     local MainFrame = Instance.new("Frame")
     MainFrame.Name = "MainFrame"
     MainFrame.Size = UDim2.new(0, WIN_W, 0, WIN_H)
@@ -1466,8 +2661,8 @@ function UI.Create()
     MainFrame.Active = true
     MainFrame.ZIndex = 900
     MainFrame.Parent = ScreenGui
-    Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 10)
 
+    Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 10)
     local MainStroke = Instance.new("UIStroke")
     MainStroke.Color = Color3.fromRGB(40, 42, 55)
     MainStroke.Thickness = 1.5
@@ -1479,30 +2674,31 @@ function UI.Create()
     TopBar.Size = UDim2.new(1, 0, 0, 38)
     TopBar.BackgroundColor3 = C_TOPBAR
     TopBar.BorderSizePixel = 0
-    TopBar.Active = true -- required to catch touch input on mobile
+    TopBar.Active = true
     TopBar.Parent = MainFrame
     Instance.new("UICorner", TopBar).CornerRadius = UDim.new(0, 10)
 
     local mainDrag = Utils.MakeDraggable(TopBar, MainFrame, true)
 
-    local Title = Instance.new("TextLabel")
-    Title.Size = UDim2.new(0.7, 0, 1, 0)
-    Title.Position = UDim2.new(0, 14, 0, 0)
-    Title.BackgroundTransparency = 1
-    Title.Font = Enum.Font.GothamBold
-    Title.Text = "REDZ STYLE • BLOX FRUITS FINDER (DELTA)"
-    Title.TextColor3 = C_TEXT
-    Title.TextSize = 13
-    Title.TextXAlignment = Enum.TextXAlignment.Left
-    Title.Parent = TopBar
-
     local TitleDot = Instance.new("Frame")
     TitleDot.Size = UDim2.new(0, 8, 0, 8)
-    TitleDot.Position = UDim2.new(0, 3, 0.5, -4)
+    TitleDot.Position = UDim2.new(0, 10, 0.5, -4)
     TitleDot.BackgroundColor3 = C_ACCENT
     TitleDot.BorderSizePixel = 0
     TitleDot.Parent = TopBar
     Instance.new("UICorner", TitleDot).CornerRadius = UDim.new(1, 0)
+
+    local Title = Instance.new("TextLabel")
+    Title.Size = UDim2.new(1, -64, 1, 0)
+    Title.Position = UDim2.new(0, 24, 0, 0)
+    Title.BackgroundTransparency = 1
+    Title.Font = Enum.Font.GothamBold
+    Title.Text = "REDZ STYLE • BLOX FRUITS FINDER v2.3"
+    Title.TextColor3 = C_TEXT
+    Title.TextSize = 12
+    Title.TextTruncate = Enum.TextTruncate.AtEnd
+    Title.TextXAlignment = Enum.TextXAlignment.Left
+    Title.Parent = TopBar
 
     local CloseBtn = Instance.new("TextButton")
     CloseBtn.Size = UDim2.new(0, 28, 0, 28)
@@ -1515,21 +2711,20 @@ function UI.Create()
     CloseBtn.Parent = TopBar
     Instance.new("UICorner", CloseBtn).CornerRadius = UDim.new(0, 6)
 
-    CloseBtn.MouseButton1Click:Connect(function()
+    trackConn(CloseBtn.MouseButton1Click:Connect(function()
         MainFrame.Visible = false
-        Utils.Notify("Delta Blox Fruits", "The interface is hidden. Tap the 🍎 icon to show it again.", 3)
-    end)
+        Utils.Notify("Delta Blox Fruits", "UI hidden. Tap 🍎 to show it again.", 3)
+    end))
 
-    FloatButton.MouseButton1Click:Connect(function()
-        -- A finger drag must never toggle the window by accident
+    trackConn(FloatButton.MouseButton1Click:Connect(function()
         if floatDrag.WasDragged then
             floatDrag.WasDragged = false
             return
         end
         MainFrame.Visible = not MainFrame.Visible
-    end)
+    end))
 
-    -- Status Bar
+    -- Status Bar (live Players.MaxPlayers)
     local InfoBar = Instance.new("Frame")
     InfoBar.Size = UDim2.new(1, -20, 0, 24)
     InfoBar.Position = UDim2.new(0, 10, 0, 42)
@@ -1539,22 +2734,30 @@ function UI.Create()
     Instance.new("UICorner", InfoBar).CornerRadius = UDim.new(0, 5)
 
     local InfoText = Instance.new("TextLabel")
-    InfoText.Size = UDim2.new(1, -10, 1, 0)
+    InfoText.Size = UDim2.new(1, -16, 1, 0)
     InfoText.Position = UDim2.new(0, 8, 0, 0)
     InfoText.BackgroundTransparency = 1
     InfoText.Font = Enum.Font.GothamMedium
-    InfoText.Text = string.format("🌊 Sea %d | 👥 Players: %d/12 | 🆔 Server: %s",
-        Utils.GetCurrentSea(), #Players:GetPlayers(), string.sub(tostring(game.JobId), 1, 10) .. "...")
     InfoText.TextColor3 = C_TEXT_MUTED
     InfoText.TextSize = 11
+    InfoText.TextTruncate = Enum.TextTruncate.AtEnd
     InfoText.TextXAlignment = Enum.TextXAlignment.Left
     InfoText.Parent = InfoBar
 
-    -- Tabs Sidebar (proportional so the window stays responsive on phones)
-    local SIDEBAR_W = math.floor(WIN_W * 0.27)
-    if SIDEBAR_W < 96 then
-        SIDEBAR_W = 96
+    local function refreshInfoBar()
+        local cap = Utils.GetMaxPlayers and Utils.GetMaxPlayers() or 12
+        InfoText.Text = string.format("🌊 Sea %d | 👥 %d/%d | 🆔 %s",
+            Utils.GetCurrentSea(), #Players:GetPlayers(), cap, string.sub(tostring(game.JobId), 1, 10) .. "...")
     end
+    refreshInfoBar()
+
+    trackConn(Players.PlayerAdded:Connect(refreshInfoBar))
+    trackConn(Players.PlayerRemoving:Connect(function()
+        task.defer(refreshInfoBar)
+    end))
+
+    -- Sidebar & Content
+    local SIDEBAR_W = math.max(94, math.floor(WIN_W * 0.27))
 
     local TabContainer = Instance.new("Frame")
     TabContainer.Size = UDim2.new(0, SIDEBAR_W, 1, -74)
@@ -1570,10 +2773,9 @@ function UI.Create()
     ContentContainer.BackgroundTransparency = 1
     ContentContainer.Parent = MainFrame
 
-    local tabs = {}
     local tabButtons = {}
 
-    local function createTab(name, icon, id)
+    local function createTab(id)
         local page = Instance.new("ScrollingFrame")
         page.Name = id .. "Page"
         page.Size = UDim2.new(1, 0, 1, 0)
@@ -1597,14 +2799,13 @@ function UI.Create()
         padding.PaddingRight = UDim.new(0, 4)
         padding.Parent = page
 
-        tabs[id] = page
         return page
     end
 
-    local tabHopper = createTab("Server", "🌐", "Hopper")
-    local tabFilters = createTab("Filters", "🔍", "Filters")
-    local tabWebhook = createTab("Webhook", "📡", "Webhook")
-    local tabLive = createTab("Live Scan", "📋", "Live")
+    local tabHopper = createTab("Hopper")
+    local tabFilters = createTab("Filters")
+    local tabWebhook = createTab("Webhook")
+    local tabLive = createTab("Live")
 
     local tabList = {
         { id = "Hopper", label = "🌐 Hopper", page = tabHopper },
@@ -1645,12 +2846,15 @@ function UI.Create()
         btn.Font = Enum.Font.GothamMedium
         btn.Text = item.label
         btn.TextColor3 = (idx == 1) and Color3.fromRGB(255, 255, 255) or C_TEXT_MUTED
-        btn.TextSize = 12
+        btn.TextSize = (fitScale < 0.85) and 11 or 12
+        btn.TextTruncate = Enum.TextTruncate.AtEnd
         btn.Parent = TabContainer
         Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
 
         tabButtons[item.id] = btn
-        btn.MouseButton1Click:Connect(function() switchTab(item.id) end)
+        trackConn(btn.MouseButton1Click:Connect(function()
+            switchTab(item.id)
+        end))
     end
 
     local function createToggle(parentPage, text, defaultVal, callback)
@@ -1662,13 +2866,14 @@ function UI.Create()
         Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 6)
 
         local label = Instance.new("TextLabel")
-        label.Size = UDim2.new(1, -55, 1, 0)
+        label.Size = UDim2.new(1, -56, 1, 0)
         label.Position = UDim2.new(0, 10, 0, 0)
         label.BackgroundTransparency = 1
         label.Font = Enum.Font.Gotham
         label.Text = text
         label.TextColor3 = C_TEXT
         label.TextSize = 11
+        label.TextTruncate = Enum.TextTruncate.AtEnd
         label.TextXAlignment = Enum.TextXAlignment.Left
         label.Parent = frame
 
@@ -1685,13 +2890,18 @@ function UI.Create()
         Instance.new("UICorner", toggleBtn).CornerRadius = UDim.new(0, 11)
 
         local state = defaultVal
-        toggleBtn.MouseButton1Click:Connect(function()
-            state = not state
+        local function setVisual(newVal)
+            state = newVal
             toggleBtn.BackgroundColor3 = state and C_GREEN or C_GRAY
             toggleBtn.Text = state and "ON" or "OFF"
+        end
+
+        trackConn(toggleBtn.MouseButton1Click:Connect(function()
+            setVisual(not state)
             if callback then callback(state) end
-        end)
-        return frame
+        end))
+
+        return frame, setVisual
     end
 
     local function createButton(parentPage, text, color, callback)
@@ -1703,93 +2913,203 @@ function UI.Create()
         btn.Text = text
         btn.TextColor3 = Color3.fromRGB(255, 255, 255)
         btn.TextSize = 12
+        btn.TextTruncate = Enum.TextTruncate.AtEnd
         btn.Parent = parentPage
         Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
 
-        btn.MouseButton1Click:Connect(function() if callback then callback() end end)
+        trackConn(btn.MouseButton1Click:Connect(function()
+            if callback then callback() end
+        end))
         return btn
     end
 
+    local function saveConfig()
+        if Utils and Utils.SaveConfig then
+            Utils.SaveConfig(Config)
+        end
+    end
+
+    -- ==========================================
     -- TAB 1: HOPPER
-    createToggle(tabHopper, "🚀 Automatically Hop Between Servers (Auto Hop)", Config.AutoHop, function(val)
+    -- ==========================================
+    local _, setHopToggleUI
+    _, setHopToggleUI = createToggle(tabHopper, "🚀 Auto Hop Between Servers", Config.AutoHop, function(val)
         Config.AutoHop = val
+        saveConfig()
         if val then
-            Hop.StartAutoHop(game.PlaceId, function()
-                local res = Detector.ScanAll()
-                UI.HandleScanResults(res)
+            Hop.StartAutoHop(game.PlaceId, Config, Utils, function()
+                local res = Detector.ScanAll(Config, Constants, Utils)
+                if not ScreenGui.Parent then return res end
+                UI.HandleScanResults(res, Config, Constants, Utils, Notifier)
+                UI.RenderLiveResults(tabLive, res, Config, Constants, Utils)
                 return res
+            end, function()
+                if ScreenGui.Parent then
+                    setHopToggleUI(false)
+                end
             end)
         else
             Hop.StopAutoHop()
         end
     end)
 
-    createToggle(tabHopper, "🛑 Stop Hopping When a Rare Find Is Detected (Auto Stay)", Config.AutoStayOnFind, function(val)
+    local _, setStayToggleUI = createToggle(tabHopper, "🛑 Auto Stay on Rare Find", Config.AutoStayOnFind, function(val)
         Config.AutoStayOnFind = val
+        saveConfig()
     end)
 
-    createToggle(tabHopper, "⚡ Automatically Teleport to a Target (Auto Teleport)", Config.AutoTeleport, function(val)
+    local _, setAutoTpToggleUI = createToggle(tabHopper, "⚡ Auto Teleport to Spawned Fruit", Config.AutoTeleport, function(val)
         Config.AutoTeleport = val
+        saveConfig()
     end)
 
-    createButton(tabHopper, "⏩ Hop to the Next Server", C_ACCENT, function()
-        Hop.HopOnce(game.PlaceId)
+    createButton(tabHopper, "⏩ Hop to Next Server", C_ACCENT, function()
+        task.spawn(function()
+            Hop.HopOnce(game.PlaceId, Config, Utils)
+        end)
     end)
 
-    createButton(tabHopper, "📋 Copy This Server's Join Code", Color3.fromRGB(40, 45, 60), function()
-        local scriptStr = Utils.GetJoinScript(game.PlaceId, game.JobId)
-        Utils.SetClipboard(scriptStr)
-        Utils.Notify("Copied successfully!", "The join code was copied. You can paste it on your main account.", 4)
-    end)
-
-    createButton(tabHopper, "📱 Copy Mobile Join Link (Mobile Deep Link)", Color3.fromRGB(40, 45, 60), function()
-        local linkStr = Utils.GetMobileJoinLink(game.PlaceId, game.JobId)
-        Utils.SetClipboard(linkStr)
-        Utils.Notify("Copied!", "The mobile deep link was copied.", 4)
-    end)
-
-    -- TAB 2: FILTERS
-    createToggle(tabFilters, "🍇 Rare Fruits Only (Mythical & Legendary)", (Config.FruitFilter == "RareOnly"), function(val)
-        if val then
-            Config.FruitFilter = "RareOnly"
-            Config.MinFruitRarity = 4
+    createButton(tabHopper, "📋 Copy Join Code (JobId)", Color3.fromRGB(40, 45, 60), function()
+        if Utils.SetClipboard(Utils.GetJoinScript(game.PlaceId, game.JobId)) then
+            Utils.Notify("Copied!", "Join script copied to clipboard.", 4)
         else
-            Config.FruitFilter = "All"
-            Config.MinFruitRarity = 1
+            Utils.Notify("Clipboard Error", "Executor does not support clipboard copy.", 4)
         end
-        Utils.Notify("Filter", "Fruit filter updated: " .. Config.FruitFilter, 3)
     end)
 
-    createToggle(tabFilters, "👑 Detect Special and Raid Bosses", Config.DetectRaidBosses, function(val)
-        Config.DetectRaidBosses = val
+    createButton(tabHopper, "📱 Copy Mobile Deep Link", Color3.fromRGB(40, 45, 60), function()
+        if Utils.SetClipboard(Utils.GetMobileJoinLink(game.PlaceId, game.JobId)) then
+            Utils.Notify("Copied!", "Mobile deep link copied.", 4)
+        else
+            Utils.Notify("Clipboard Error", "Executor does not support clipboard copy.", 4)
+        end
+    end)
+
+    createButton(tabHopper, "🧹 Clear Hop Cache", Color3.fromRGB(55, 60, 78), function()
+        if Hop.ClearCache then
+            Hop.ClearCache(Utils)
+        end
+        Utils.Notify("Cache Cleared", "Visited server history reset.", 3)
+    end)
+
+    local function sortButtonText()
+        return (Config.ServerSortOrder == "Desc")
+            and "📊 Server Sort: High-Pop (Desc)"
+            or "📊 Server Sort: Low-Pop (Asc)"
+    end
+
+    local sortBtn
+    sortBtn = createButton(tabHopper, sortButtonText(), Color3.fromRGB(52, 73, 94), function()
+        Config.ServerSortOrder = (Config.ServerSortOrder == "Asc") and "Desc" or "Asc"
+        sortBtn.Text = sortButtonText()
+        saveConfig()
+        Utils.Notify("Hopper", "Sort order: " .. Config.ServerSortOrder, 3)
+    end)
+
+    local resetConfigHandler = nil
+    createButton(tabHopper, "💾 Reset Saved Config", Color3.fromRGB(85, 65, 45), function()
+        if resetConfigHandler then
+            resetConfigHandler()
+        end
+    end)
+
+    local uiInstance
+
+    createButton(tabHopper, "⛔ Unload Script", Color3.fromRGB(115, 38, 48), function()
+        Utils.Notify("Delta Blox Fruits", "Unloading script cleanly...", 2)
+        if type(onUnload) == "function" then
+            pcall(onUnload)
+        else
+            pcall(Hop.Destroy)
+            if uiInstance and uiInstance.Destroy then
+                pcall(uiInstance.Destroy)
+            end
+        end
+    end)
+
+    -- ==========================================
+    -- TAB 2: FILTERS
+    -- ==========================================
+    local filterOrder = { "RareOnly", "MythicalOnly", "All" }
+    local filterLabels = {
+        RareOnly = "🍇 Fruit Filter: Rare (Leg & Myth)",
+        MythicalOnly = "🍇 Fruit Filter: Mythical Only",
+        All = "🍇 Fruit Filter: All Fruits",
+    }
+    local filterColors = {
+        RareOnly = Color3.fromRGB(130, 75, 165),
+        MythicalOnly = Color3.fromRGB(205, 115, 35),
+        All = Color3.fromRGB(46, 134, 193),
+    }
+
+    local currentMode = resolveFruitFilterMode(Config)
+    applyFruitFilterMode(Config, currentMode)
+
+    local filterBtn
+    filterBtn = createButton(tabFilters, filterLabels[currentMode], filterColors[currentMode], function()
+        local nextIdx = 1
+        for i, m in ipairs(filterOrder) do
+            if m == currentMode then
+                nextIdx = (i % #filterOrder) + 1
+                break
+            end
+        end
+        currentMode = filterOrder[nextIdx]
+        applyFruitFilterMode(Config, currentMode)
+        filterBtn.Text = filterLabels[currentMode]
+        filterBtn.BackgroundColor3 = filterColors[currentMode]
+        saveConfig()
+        Utils.Notify("Filter", "Fruit filter: " .. currentMode, 3)
+    end)
+
+    local _, setBossToggleUI = createToggle(tabFilters, "👑 Detect Normal Island Bosses", Config.DetectBosses, function(val)
         Config.DetectBosses = val
+        saveConfig()
     end)
 
-    createToggle(tabFilters, "⚔️ Detect Elite Bosses (Urban, Deandre, Diablo)", Config.DetectEliteBosses, function(val)
+    local _, setRaidToggleUI = createToggle(tabFilters, "🔥 Detect Raid & Special Bosses", Config.DetectRaidBosses, function(val)
+        Config.DetectRaidBosses = val
+        saveConfig()
+    end)
+
+    local _, setEliteToggleUI = createToggle(tabFilters, "⚔️ Detect Elite Pirates (Sea 3)", Config.DetectEliteBosses, function(val)
         Config.DetectEliteBosses = val
+        saveConfig()
     end)
 
-    createToggle(tabFilters, "🏝️ Detect Mirage Island", Config.DetectMirageIsland, function(val)
+    local _, setMirageToggleUI = createToggle(tabFilters, "🏝️ Detect Mirage & Kitsune Island", Config.DetectMirageIsland, function(val)
         Config.DetectMirageIsland = val
+        saveConfig()
     end)
 
-    createToggle(tabFilters, "🌕 Detect Full Moon (100%)", Config.DetectFullMoon, function(val)
+    local _, setMoonToggleUI = createToggle(tabFilters, "🌕 Detect Full Moon (9709149431)", Config.DetectFullMoon, function(val)
         Config.DetectFullMoon = val
+        saveConfig()
     end)
 
-    createToggle(tabFilters, "🗡️ Detect the Legendary Sword Dealer (Sea 2)", Config.DetectSwordDealer, function(val)
+    local _, setDealerToggleUI = createToggle(tabFilters, "🗡️ Detect Sword Dealer (Sea 2)", Config.DetectSwordDealer, function(val)
         Config.DetectSwordDealer = val
+        saveConfig()
     end)
 
-    createToggle(tabFilters, "🔔 Play a Sound Alert When Something Is Detected", Config.SoundAlert, function(val)
+    local _, setRemoteToggleUI = createToggle(tabFilters, "📡 Read-Only Elite Progress Remote", Config.UseRemoteCheck, function(val)
+        Config.UseRemoteCheck = val
+        saveConfig()
+    end)
+
+    local _, setSoundToggleUI = createToggle(tabFilters, "🔔 Sound Alert on Detection", Config.SoundAlert, function(val)
         Config.SoundAlert = val
+        saveConfig()
     end)
 
+    -- ==========================================
     -- TAB 3: WEBHOOK
+    -- ==========================================
     local webhookBoxContainer = Instance.new("Frame")
     webhookBoxContainer.Size = UDim2.new(1, 0, 0, 42)
     webhookBoxContainer.BackgroundColor3 = C_CARD
     webhookBoxContainer.BorderSizePixel = 0
+    webhookBoxContainer.ClipsDescendants = true
     webhookBoxContainer.Parent = tabWebhook
     Instance.new("UICorner", webhookBoxContainer).CornerRadius = UDim.new(0, 6)
 
@@ -1798,69 +3118,143 @@ function UI.Create()
     webhookBox.Position = UDim2.new(0, 8, 0, 5)
     webhookBox.BackgroundTransparency = 1
     webhookBox.Font = Enum.Font.Gotham
-    webhookBox.PlaceholderText = "Paste your Webhook URL here..."
+    webhookBox.PlaceholderText = "Paste Discord Webhook URL..."
     webhookBox.PlaceholderColor3 = C_TEXT_MUTED
     webhookBox.Text = Config.WebhookURL or ""
     webhookBox.TextColor3 = C_TEXT
     webhookBox.TextSize = 11
+    webhookBox.TextXAlignment = Enum.TextXAlignment.Left
     webhookBox.ClearTextOnFocus = false
     webhookBox.Parent = webhookBoxContainer
 
-    webhookBox.FocusLost:Connect(function()
-        Config.WebhookURL = webhookBox.Text
-        if #Config.WebhookURL > 10 then Config.WebhookEnabled = true end
-    end)
-
-    createToggle(tabWebhook, "📡 Enable Discord Notifications", Config.WebhookEnabled, function(val)
+    local _, setWebhookToggleUI
+    _, setWebhookToggleUI = createToggle(tabWebhook, "📡 Enable Discord Notifications", Config.WebhookEnabled, function(val)
         Config.WebhookEnabled = val
+        saveConfig()
     end)
 
-    createButton(tabWebhook, "🧪 Send a Test Message (Test Webhook)", Color3.fromRGB(46, 117, 89), function()
-        Config.WebhookURL = webhookBox.Text
-        if not Config.WebhookURL or #Config.WebhookURL < 10 then
-            Utils.Notify("Error", "Please enter a valid Webhook URL first!", 4)
+    trackConn(webhookBox.FocusLost:Connect(function()
+        local cleaned = Utils.Trim and Utils.Trim(webhookBox.Text) or tostring(webhookBox.Text or "")
+        webhookBox.Text = cleaned
+        Config.WebhookURL = cleaned
+        if Notifier.IsValidWebhookURL and Notifier.IsValidWebhookURL(cleaned, Utils) then
+            Config.WebhookEnabled = true
+            setWebhookToggleUI(true)
+        end
+        saveConfig()
+    end))
+
+    createButton(tabWebhook, "🧪 Send Test Webhook", Color3.fromRGB(46, 117, 89), function()
+        local cleaned = Utils.Trim and Utils.Trim(webhookBox.Text) or tostring(webhookBox.Text or "")
+        webhookBox.Text = cleaned
+        Config.WebhookURL = cleaned
+        saveConfig()
+        if cleaned == "" or (Notifier.IsValidWebhookURL and not Notifier.IsValidWebhookURL(cleaned, Utils)) then
+            Utils.Notify("Error", "Enter a valid Discord Webhook URL first!", 4)
             return
         end
-        Utils.Notify("Sending...", "Sending a test message to Discord...", 3)
-        local ok, err = Notifier.TestWebhook(Config.WebhookURL)
-        if ok then
-            Utils.Notify("Success! 🎉", "The test message was sent successfully. Check your Discord server!", 5)
-        else
-            Utils.Notify("Failed to Send", "Check that the URL is correct: " .. tostring(err), 5)
-        end
+        Utils.Notify("Sending...", "Sending test embed to Discord...", 3)
+        task.spawn(function()
+            local ok, err = Notifier.TestWebhook(cleaned, Utils)
+            if not ScreenGui.Parent then return end
+            if ok then
+                Utils.Notify("Success! 🎉", "Test webhook sent!", 5)
+            else
+                Utils.Notify("Failed", tostring(err), 5)
+            end
+        end)
     end)
 
     local helpCard = Instance.new("Frame")
-    helpCard.Size = UDim2.new(1, 0, 0, 75)
+    helpCard.Size = UDim2.new(1, 0, 0, 0)
+    helpCard.AutomaticSize = Enum.AutomaticSize.Y
     helpCard.BackgroundColor3 = Color3.fromRGB(22, 23, 30)
     helpCard.BorderSizePixel = 0
     helpCard.Parent = tabWebhook
     Instance.new("UICorner", helpCard).CornerRadius = UDim.new(0, 6)
 
+    local helpPad = Instance.new("UIPadding")
+    helpPad.PaddingTop = UDim.new(0, 8)
+    helpPad.PaddingBottom = UDim.new(0, 8)
+    helpPad.PaddingLeft = UDim.new(0, 8)
+    helpPad.PaddingRight = UDim.new(0, 8)
+    helpPad.Parent = helpCard
+
     local helpLabel = Instance.new("TextLabel")
-    helpLabel.Size = UDim2.new(1, -16, 1, -10)
-    helpLabel.Position = UDim2.new(0, 8, 0, 5)
+    helpLabel.Size = UDim2.new(1, 0, 0, 0)
+    helpLabel.AutomaticSize = Enum.AutomaticSize.Y
     helpLabel.BackgroundTransparency = 1
     helpLabel.Font = Enum.Font.Gotham
-    helpLabel.Text = "💡 Create a Webhook in One Minute:\n1. In Discord, right-click your channel and select Edit Channel.\n2. Select Integrations, then Webhooks, then New Webhook.\n3. Copy the URL, paste it in the field above, and click Test."
+    helpLabel.Text = "💡 Discord Webhook Setup:\n1. Edit Channel -> Integrations -> Webhooks -> New Webhook.\n2. Copy Webhook URL, paste above, then tap Test."
     helpLabel.TextColor3 = C_TEXT_MUTED
     helpLabel.TextSize = 10
     helpLabel.TextWrapped = true
     helpLabel.TextXAlignment = Enum.TextXAlignment.Left
+    helpLabel.TextYAlignment = Enum.TextYAlignment.Top
     helpLabel.Parent = helpCard
 
-    -- TAB 4: LIVE SCAN RESULTS
-    local scanNowBtn = createButton(tabLive, "🔄 Scan the Current Server Now", C_ACCENT, function()
-        Utils.Notify("Scanning...", "Scanning the current server...", 2)
-        local res = Detector.ScanAll()
-        UI.HandleScanResults(res)
-        UI.RenderLiveResults(tabLive, res)
+    resetConfigHandler = function()
+        if Utils and Utils.ResetConfig then
+            Utils.ResetConfig(Config)
+        end
+        if not Config.AutoHop then
+            Hop.StopAutoHop()
+        end
+        setHopToggleUI(Config.AutoHop)
+        setStayToggleUI(Config.AutoStayOnFind)
+        setAutoTpToggleUI(Config.AutoTeleport)
+        setBossToggleUI(Config.DetectBosses)
+        setRaidToggleUI(Config.DetectRaidBosses)
+        setEliteToggleUI(Config.DetectEliteBosses)
+        setMirageToggleUI(Config.DetectMirageIsland)
+        setMoonToggleUI(Config.DetectFullMoon)
+        setDealerToggleUI(Config.DetectSwordDealer)
+        setRemoteToggleUI(Config.UseRemoteCheck)
+        setSoundToggleUI(Config.SoundAlert)
+        setWebhookToggleUI(Config.WebhookEnabled)
+        webhookBox.Text = Config.WebhookURL or ""
+        currentMode = resolveFruitFilterMode(Config)
+        applyFruitFilterMode(Config, currentMode)
+        filterBtn.Text = filterLabels[currentMode]
+        filterBtn.BackgroundColor3 = filterColors[currentMode]
+        sortBtn.Text = sortButtonText()
+        Utils.Notify("Config Reset", "Defaults restored & DeltaBlox_Config.json cleared.", 4)
+    end
+
+    -- ==========================================
+    -- TAB 4: LIVE SCAN (non-blocking + debounce)
+    -- ==========================================
+    local isScanning = false
+    local scanNowBtn
+    scanNowBtn = createButton(tabLive, "🔄 Scan Current Server Now", C_ACCENT, function()
+        if isScanning then return end
+        isScanning = true
+        scanNowBtn.Text = "⏳ Scanning..."
+        Utils.Notify("Scanning...", "Scanning current server...", 2)
+        Notifier.ResetCooldowns()
+
+        task.spawn(function()
+            local ok, res = pcall(function()
+                return Detector.ScanAll(Config, Constants, Utils)
+            end)
+            isScanning = false
+            if not ScreenGui.Parent then return end
+            scanNowBtn.Text = "🔄 Scan Current Server Now"
+            if ok and res then
+                UI.HandleScanResults(res, Config, Constants, Utils, Notifier)
+                UI.RenderLiveResults(tabLive, res, Config, Constants, Utils)
+            else
+                warn("[DeltaBlox UI] Scan failed: " .. tostring(res))
+                Utils.Notify("Scan Error", tostring(res), 4)
+            end
+        end)
     end)
     scanNowBtn.LayoutOrder = 1
 
     local resultsContainer = Instance.new("Frame")
     resultsContainer.Name = "ResultsContainer"
-    resultsContainer.Size = UDim2.new(1, 0, 0, 160)
+    resultsContainer.Size = UDim2.new(1, 0, 0, 0)
+    resultsContainer.AutomaticSize = Enum.AutomaticSize.Y
     resultsContainer.BackgroundTransparency = 1
     resultsContainer.LayoutOrder = 2
     resultsContainer.Parent = tabLive
@@ -1872,40 +3266,43 @@ function UI.Create()
 
     switchTab("Hopper")
 
-    -- 5) UI instance handle: used by the re-execution cleanup -----------
     local dragControllers = { floatDrag, mainDrag }
 
-    local uiInstance = {
+    uiInstance = {
         ScreenGui = ScreenGui,
         MainFrame = MainFrame,
         ResultsContainer = resultsContainer,
         TabLive = tabLive,
-        ParentContainer = chosenParent,
+        SetHopToggleUI = setHopToggleUI,
+        SetWebhookToggleUI = setWebhookToggleUI,
+        ParentContainer = parent,
         DragControllers = dragControllers,
     }
 
     function uiInstance.Destroy()
-        for _, controller in ipairs(dragControllers) do
-            pcall(function()
-                controller.Destroy()
-            end)
+        clearResultConnections()
+        for _, conn in ipairs(connections) do
+            pcall(function() conn:Disconnect() end)
         end
-        dragControllers = {}
+        table.clear(connections)
+        for _, controller in ipairs(dragControllers) do
+            pcall(function() controller.Destroy() end)
+        end
+        table.clear(dragControllers)
         if ScreenGui then
-            pcall(function()
-                ScreenGui:Destroy()
-            end)
+            pcall(function() ScreenGui:Destroy() end)
         end
     end
 
     return uiInstance
 end
 
-function UI.RenderLiveResults(tabLive, scanResult)
-    if not tabLive or not scanResult then return end
+function UI.RenderLiveResults(tabLive, scanResult, Config, Constants, Utils)
+    if not tabLive or not tabLive.Parent or not scanResult then return end
     local container = tabLive:FindFirstChild("ResultsContainer")
     if not container then return end
 
+    clearResultConnections()
     for _, child in ipairs(container:GetChildren()) do
         if child:IsA("Frame") then child:Destroy() end
     end
@@ -1916,240 +3313,264 @@ function UI.RenderLiveResults(tabLive, scanResult)
     local C_ACCENT = Color3.fromRGB(255, 51, 85)
     local itemCount = 0
 
-    for _, fruit in ipairs(scanResult.Fruits or {}) do
+    local function addTeleportCard(titleText, descText, btnText, btnColor, targetInstance, fallbackPos, yOffset, notifyMsg, checkAlive)
+        local canTP = (targetInstance ~= nil) or (typeof(fallbackPos) == "Vector3")
         itemCount = itemCount + 1
         local itemFrame = Instance.new("Frame")
         itemFrame.Size = UDim2.new(1, 0, 0, 50)
         itemFrame.BackgroundColor3 = C_CARD
         itemFrame.BorderSizePixel = 0
+        itemFrame.LayoutOrder = itemCount
+        itemFrame.ClipsDescendants = true
         itemFrame.Parent = container
         Instance.new("UICorner", itemFrame).CornerRadius = UDim.new(0, 6)
 
         local title = Instance.new("TextLabel")
-        title.Size = UDim2.new(1, -110, 0, 22)
+        title.Size = UDim2.new(1, canTP and -110 or -16, 0, 22)
         title.Position = UDim2.new(0, 8, 0, 4)
         title.BackgroundTransparency = 1
         title.Font = Enum.Font.GothamBold
-        title.Text = "🍇 " .. fruit.Name .. " (" .. fruit.English .. ")"
+        title.Text = titleText
         title.TextColor3 = C_TEXT
         title.TextSize = 11
+        title.TextTruncate = Enum.TextTruncate.AtEnd
         title.TextXAlignment = Enum.TextXAlignment.Left
         title.Parent = itemFrame
 
         local desc = Instance.new("TextLabel")
-        desc.Size = UDim2.new(1, -110, 0, 18)
+        desc.Size = UDim2.new(1, canTP and -110 or -16, 0, 18)
         desc.Position = UDim2.new(0, 8, 0, 26)
         desc.BackgroundTransparency = 1
         desc.Font = Enum.Font.Gotham
-        desc.Text = "Rarity: " .. fruit.RarityName .. " | Distance: " .. tostring(fruit.Distance) .. "m"
+        desc.Text = descText
         desc.TextColor3 = C_TEXT_MUTED
         desc.TextSize = 10
+        desc.TextTruncate = Enum.TextTruncate.AtEnd
         desc.TextXAlignment = Enum.TextXAlignment.Left
         desc.Parent = itemFrame
 
-        local tpBtn = Instance.new("TextButton")
-        tpBtn.Size = UDim2.new(0, 95, 0, 32)
-        tpBtn.Position = UDim2.new(1, -100, 0.5, -16)
-        tpBtn.BackgroundColor3 = C_ACCENT
-        tpBtn.BorderSizePixel = 0
-        tpBtn.Font = Enum.Font.GothamMedium
-        tpBtn.Text = "Teleport to Fruit ⚡"
-        tpBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-        tpBtn.TextSize = 10
-        tpBtn.Parent = itemFrame
-        Instance.new("UICorner", tpBtn).CornerRadius = UDim.new(0, 6)
+        if canTP then
+            local tpBtn = Instance.new("TextButton")
+            tpBtn.Size = UDim2.new(0, 94, 0, 32)
+            tpBtn.Position = UDim2.new(1, -100, 0.5, -16)
+            tpBtn.BackgroundColor3 = btnColor
+            tpBtn.BorderSizePixel = 0
+            tpBtn.Font = Enum.Font.GothamMedium
+            tpBtn.Text = btnText
+            tpBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+            tpBtn.TextSize = 10
+            tpBtn.TextTruncate = Enum.TextTruncate.AtEnd
+            tpBtn.Parent = itemFrame
+            Instance.new("UICorner", tpBtn).CornerRadius = UDim.new(0, 6)
 
-        tpBtn.MouseButton1Click:Connect(function()
-            pcall(function()
-                local char = Players.LocalPlayer.Character
-                local hrp = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
-                if hrp and fruit.Position then
-                    hrp.CFrame = CFrame.new(fruit.Position + Vector3.new(0, 3, 0))
-                    Utils.Notify("Teleport", "Successfully teleported to the fruit!", 3)
+            resultConnections[#resultConnections + 1] = tpBtn.MouseButton1Click:Connect(function()
+                local livePos, reason = resolveLiveTargetPosition(targetInstance, fallbackPos, Utils, checkAlive)
+                if not livePos then
+                    if reason == "dead" then
+                        Utils.Notify("Target Gone", "Boss has been defeated.", 3)
+                    elseif reason == "gone" then
+                        Utils.Notify("Target Gone", "Target despawned or was picked up.", 3)
+                    else
+                        Utils.Notify("Teleport Error", "Target position unavailable.", 3)
+                    end
+                    return
                 end
-            end)
-        end)
-    end
-
-    for _, boss in ipairs(scanResult.Bosses or {}) do
-        itemCount = itemCount + 1
-        local itemFrame = Instance.new("Frame")
-        itemFrame.Size = UDim2.new(1, 0, 0, 50)
-        itemFrame.BackgroundColor3 = C_CARD
-        itemFrame.BorderSizePixel = 0
-        itemFrame.Parent = container
-        Instance.new("UICorner", itemFrame).CornerRadius = UDim.new(0, 6)
-
-        local title = Instance.new("TextLabel")
-        title.Size = UDim2.new(1, -110, 0, 22)
-        title.Position = UDim2.new(0, 8, 0, 4)
-        title.BackgroundTransparency = 1
-        title.Font = Enum.Font.GothamBold
-        title.Text = "👑 " .. boss.Name .. " (" .. boss.English .. ")"
-        title.TextColor3 = C_TEXT
-        title.TextSize = 11
-        title.TextXAlignment = Enum.TextXAlignment.Left
-        title.Parent = itemFrame
-
-        local desc = Instance.new("TextLabel")
-        desc.Size = UDim2.new(1, -110, 0, 18)
-        desc.Position = UDim2.new(0, 8, 0, 26)
-        desc.BackgroundTransparency = 1
-        desc.Font = Enum.Font.Gotham
-        desc.Text = "Type: " .. boss.Type .. " | Health: " .. tostring(boss.HealthPercent) .. "%"
-        desc.TextColor3 = C_TEXT_MUTED
-        desc.TextSize = 10
-        desc.TextXAlignment = Enum.TextXAlignment.Left
-        desc.Parent = itemFrame
-
-        local tpBtn = Instance.new("TextButton")
-        tpBtn.Size = UDim2.new(0, 95, 0, 32)
-        tpBtn.Position = UDim2.new(1, -100, 0.5, -16)
-        tpBtn.BackgroundColor3 = Color3.fromRGB(155, 89, 182)
-        tpBtn.BorderSizePixel = 0
-        tpBtn.Font = Enum.Font.GothamMedium
-        tpBtn.Text = "Teleport to Boss ⚔️"
-        tpBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-        tpBtn.TextSize = 10
-        tpBtn.Parent = itemFrame
-        Instance.new("UICorner", tpBtn).CornerRadius = UDim.new(0, 6)
-
-        tpBtn.MouseButton1Click:Connect(function()
-            pcall(function()
-                local char = Players.LocalPlayer.Character
-                local hrp = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
-                if hrp and boss.Position then
-                    hrp.CFrame = CFrame.new(boss.Position + Vector3.new(0, 10, 0))
-                    Utils.Notify("Teleport", "Successfully teleported to the boss!", 3)
-                end
-            end)
-        end)
-    end
-
-    if scanResult.Mirage and scanResult.Mirage.Found then
-        itemCount = itemCount + 1
-        local itemFrame = Instance.new("Frame")
-        itemFrame.Size = UDim2.new(1, 0, 0, 44)
-        itemFrame.BackgroundColor3 = Color3.fromRGB(20, 45, 50)
-        itemFrame.BorderSizePixel = 0
-        itemFrame.Parent = container
-        Instance.new("UICorner", itemFrame).CornerRadius = UDim.new(0, 6)
-
-        local title = Instance.new("TextLabel")
-        title.Size = UDim2.new(1, -10, 1, 0)
-        title.Position = UDim2.new(0, 10, 0, 0)
-        title.BackgroundTransparency = 1
-        title.Font = Enum.Font.GothamBold
-        title.Text = "🏝️ Mirage Island is active in the current server!"
-        title.TextColor3 = Color3.fromRGB(0, 255, 240)
-        title.TextSize = 11
-        title.TextXAlignment = Enum.TextXAlignment.Left
-        title.Parent = itemFrame
-    end
-
-    if scanResult.FullMoon and scanResult.FullMoon.IsFullMoon then
-        itemCount = itemCount + 1
-        local itemFrame = Instance.new("Frame")
-        itemFrame.Size = UDim2.new(1, 0, 0, 44)
-        itemFrame.BackgroundColor3 = Color3.fromRGB(50, 45, 20)
-        itemFrame.BorderSizePixel = 0
-        itemFrame.Parent = container
-        Instance.new("UICorner", itemFrame).CornerRadius = UDim.new(0, 6)
-
-        local title = Instance.new("TextLabel")
-        title.Size = UDim2.new(1, -10, 1, 0)
-        title.Position = UDim2.new(0, 10, 0, 0)
-        title.BackgroundTransparency = 1
-        title.Font = Enum.Font.GothamBold
-        title.Text = "🌕 Full Moon is active (100%)!"
-        title.TextColor3 = Color3.fromRGB(255, 215, 0)
-        title.TextSize = 11
-        title.TextXAlignment = Enum.TextXAlignment.Left
-        title.Parent = itemFrame
-    end
-
-    if itemCount == 0 then
-        local emptyFrame = Instance.new("Frame")
-        emptyFrame.Size = UDim2.new(1, 0, 0, 60)
-        emptyFrame.BackgroundColor3 = C_CARD
-        emptyFrame.BorderSizePixel = 0
-        emptyFrame.Parent = container
-        Instance.new("UICorner", emptyFrame).CornerRadius = UDim.new(0, 6)
-
-        local emptyLabel = Instance.new("TextLabel")
-        emptyLabel.Size = UDim2.new(1, -20, 1, 0)
-        emptyLabel.Position = UDim2.new(0, 10, 0, 0)
-        emptyLabel.BackgroundTransparency = 1
-        emptyLabel.Font = Enum.Font.Gotham
-        emptyLabel.Text = "No items matching the filter were detected in this server.\n(If Auto Hop is enabled, the script will automatically move to another server.)"
-        emptyLabel.TextColor3 = C_TEXT_MUTED
-        emptyLabel.TextSize = 11
-        emptyLabel.TextWrapped = true
-        emptyLabel.Parent = emptyFrame
-    end
-end
-
-function UI.HandleScanResults(scanResult)
-    if not scanResult then return end
-
-    for _, fruit in ipairs(scanResult.Fruits or {}) do
-        Notifier.NotifyFruit(fruit)
-        if Config.AutoTeleport and fruit.Position then
-            pcall(function()
-                local char = Players.LocalPlayer.Character
-                local hrp = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
-                if hrp then hrp.CFrame = CFrame.new(fruit.Position + Vector3.new(0, 3, 0)) end
+                pcall(function()
+                    local char = Players.LocalPlayer.Character
+                    local hrp = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
+                    if hrp then
+                        hrp.CFrame = CFrame.new(livePos + Vector3.new(0, yOffset or 3, 0))
+                        Utils.Notify("Teleport", notifyMsg, 3)
+                    end
+                end)
             end)
         end
     end
 
+    local function addInfoCard(text, bgColor, textColor)
+        itemCount = itemCount + 1
+        local itemFrame = Instance.new("Frame")
+        itemFrame.Size = UDim2.new(1, 0, 0, 40)
+        itemFrame.BackgroundColor3 = bgColor
+        itemFrame.BorderSizePixel = 0
+        itemFrame.LayoutOrder = itemCount
+        itemFrame.Parent = container
+        Instance.new("UICorner", itemFrame).CornerRadius = UDim.new(0, 6)
+
+        local title = Instance.new("TextLabel")
+        title.Size = UDim2.new(1, -16, 1, 0)
+        title.Position = UDim2.new(0, 8, 0, 0)
+        title.BackgroundTransparency = 1
+        title.Font = Enum.Font.GothamBold
+        title.Text = text
+        title.TextColor3 = textColor
+        title.TextSize = 11
+        title.TextWrapped = true
+        title.TextXAlignment = Enum.TextXAlignment.Left
+        title.Parent = itemFrame
+    end
+
+    for _, fruit in ipairs(scanResult.Fruits or {}) do
+        local priceText = (Utils and Utils.FormatNumber and fruit.Price)
+            and (" • $" .. Utils.FormatNumber(fruit.Price)) or ""
+        addTeleportCard(
+            "🍇 " .. fruit.Name,
+            fruit.RarityName .. priceText .. " | " .. tostring(fruit.Distance or 0) .. "m",
+            "TP Fruit ⚡", C_ACCENT, fruit.Instance, fruit.Position, 3, "Teleported to " .. fruit.Name .. "!", false
+        )
+    end
+
     for _, boss in ipairs(scanResult.Bosses or {}) do
-        Notifier.NotifyBoss(boss)
+        addTeleportCard(
+            "👑 " .. boss.Name,
+            "Type: " .. boss.Type .. " | HP: " .. tostring(boss.HealthPercent) .. "% | " .. tostring(boss.Distance or 0) .. "m",
+            "TP Boss ⚔️", Color3.fromRGB(155, 89, 182), boss.Instance, boss.Position, 10, "Teleported to " .. boss.Name .. "!", true
+        )
     end
 
     if scanResult.Mirage and scanResult.Mirage.Found then
-        Notifier.NotifyMirage(scanResult.Mirage)
+        local name = scanResult.Mirage.Name or "Mirage Island"
+        local distTxt = (scanResult.Mirage.Distance and scanResult.Mirage.Distance > 0)
+            and (" | " .. tostring(scanResult.Mirage.Distance) .. "m") or ""
+        if scanResult.Mirage.Position or scanResult.Mirage.Instance then
+            local tpColor = (scanResult.Mirage.Type == "Kitsune")
+                and Color3.fromRGB(41, 128, 185)
+                or Color3.fromRGB(0, 168, 168)
+            addTeleportCard(
+                "🏝️ " .. name,
+                "Event island active" .. distTxt,
+                "TP Island 🏝️", tpColor, scanResult.Mirage.Instance, scanResult.Mirage.Position, 35, "Teleported to " .. name .. "!", false
+            )
+        else
+            addInfoCard("🏝️ " .. name .. " is active in this server!", Color3.fromRGB(20, 45, 50), Color3.fromRGB(0, 255, 240))
+        end
     end
 
     if scanResult.FullMoon and scanResult.FullMoon.IsFullMoon then
-        Notifier.NotifyFullMoon(scanResult.FullMoon)
+        addInfoCard("🌕 " .. (scanResult.FullMoon.Description or "Full Moon Active!"), Color3.fromRGB(50, 45, 20), Color3.fromRGB(255, 215, 0))
     end
 
     if scanResult.SwordDealer and scanResult.SwordDealer.Found then
-        Notifier.NotifySwordDealer(scanResult.SwordDealer)
+        local distTxt = (scanResult.SwordDealer.Distance and scanResult.SwordDealer.Distance > 0)
+            and (" | " .. tostring(scanResult.SwordDealer.Distance) .. "m") or ""
+        addTeleportCard(
+            "🗡️ Legendary Sword Dealer",
+            "Sea 2 • Saishi / Oroshi / Shizu" .. distTxt,
+            "TP Dealer ⚔️", Color3.fromRGB(26, 188, 156), scanResult.SwordDealer.Instance, scanResult.SwordDealer.Location, 5, "Teleported to Legendary Sword Dealer!", false
+        )
+    end
+
+    if scanResult.EliteProgress then
+        addInfoCard("📌 Elite Hunter Progress: " .. tostring(scanResult.EliteProgress), Color3.fromRGB(32, 30, 48), C_TEXT)
+    end
+
+    if itemCount == 0 then
+        addInfoCard("No matching targets in this server.", C_CARD, C_TEXT_MUTED)
     end
 end
+
+function UI.HandleScanResults(scanResult, Config, Constants, Utils, Notifier)
+    if not scanResult then return end
+
+    local autoTeleported = false
+    for _, fruit in ipairs(scanResult.Fruits or {}) do
+        Notifier.NotifyFruit(fruit, Config, Constants, Utils)
+        if Config.AutoTeleport and not autoTeleported then
+            local livePos = resolveLiveTargetPosition(fruit.Instance, fruit.Position, Utils, false)
+            if livePos then
+                local ok = pcall(function()
+                    local char = Players.LocalPlayer.Character
+                    local hrp = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
+                    if hrp then
+                        hrp.CFrame = CFrame.new(livePos + Vector3.new(0, 3, 0))
+                    end
+                end)
+                if ok then
+                    autoTeleported = true
+                end
+            end
+        end
+    end
+
+    for _, boss in ipairs(scanResult.Bosses or {}) do
+        Notifier.NotifyBoss(boss, Config, Constants, Utils)
+    end
+
+    if scanResult.Mirage and scanResult.Mirage.Found then
+        Notifier.NotifyMirage(scanResult.Mirage, Config, Constants, Utils)
+    end
+
+    if scanResult.FullMoon and scanResult.FullMoon.IsFullMoon then
+        Notifier.NotifyFullMoon(scanResult.FullMoon, Config, Constants, Utils)
+    end
+
+    if scanResult.SwordDealer and scanResult.SwordDealer.Found then
+        Notifier.NotifySwordDealer(scanResult.SwordDealer, Config, Constants, Utils)
+    end
+end
+
+return UI
+end)()
 
 -----------------------------------------------------------------------
 -- SECTION 8: STARTUP & INITIALIZATION
 -----------------------------------------------------------------------
-local function Init()
-    Utils.Notify("Delta Blox Fruits", "Initializing the Redz Hub interface...", 3)
+Session.Hop = Hop
 
-    local uiInstance = UI.Create()
+local function Init()
+    if Utils.SnapshotConfig and Utils.SetDefaultConfig then
+        Utils.SetDefaultConfig(Utils.SnapshotConfig(Config))
+    end
+    if Utils.LoadConfig then
+        Utils.LoadConfig(Config)
+    end
+
+    Utils.Notify("Delta Blox Fruits", "Starting Redz Style Finder v2.3...", 3)
+
+    local uiInstance = UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, function()
+        Session.Destroy()
+    end)
     if not uiInstance then
         warn("[DeltaBlox] UI failed to initialize. Aborting startup.")
+        Session.Destroy()
         return
     end
     Session.UI = uiInstance
+    Session.ScreenGui = uiInstance.ScreenGui
 
-    -- Initial scan on server join
-    Session.Spawn(function()
-        task.wait(2)
-        if not Session.Alive then return end
-        local initialScan = Detector.ScanAll()
-        UI.HandleScanResults(initialScan)
-        if uiInstance.TabLive then
-            UI.RenderLiveResults(uiInstance.TabLive, initialScan)
-        end
-    end)
-
-    if WAS_RESTART then
-        Utils.Notify("Restarted successfully ✅", "The previous instance was removed and a fresh instance was started successfully.", 4)
-        print("[DeltaBlox] Re-executed: old instance removed, new instance running.")
+    if Config.AutoHop then
+        Hop.StartAutoHop(game.PlaceId, Config, Utils, function()
+            local res = Detector.ScanAll(Config, Constants, Utils)
+            if not Session.Alive then return res end
+            UI.HandleScanResults(res, Config, Constants, Utils, Notifier)
+            if uiInstance.TabLive and uiInstance.TabLive.Parent then
+                UI.RenderLiveResults(uiInstance.TabLive, res, Config, Constants, Utils)
+            end
+            return res
+        end, function()
+            if Session.Alive and uiInstance.SetHopToggleUI then
+                uiInstance.SetHopToggleUI(false)
+            end
+        end)
+    else
+        Session.Spawn(function()
+            task.wait(2)
+            if not Session.Alive then return end
+            local initialScan = Detector.ScanAll(Config, Constants, Utils)
+            if not Session.Alive then return end
+            UI.HandleScanResults(initialScan, Config, Constants, Utils, Notifier)
+            if uiInstance.TabLive and uiInstance.TabLive.Parent then
+                UI.RenderLiveResults(uiInstance.TabLive, initialScan, Config, Constants, Utils)
+            end
+        end)
     end
 
-    print("[DeltaBlox] Redz Hub Fruit & Boss Finder initialized successfully!")
+    if WAS_RESTART then
+        Utils.Notify("Restarted ✅", "Old instance removed, v2.3 running.", 4)
+        print("[DeltaBlox] Re-executed cleanly.")
+    end
+
+    print("[DeltaBlox] Blox Fruits Finder v2.3 initialized!")
 end
 
 Init()

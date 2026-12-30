@@ -1,60 +1,43 @@
 --[[
     ===================================================================
-    🔥 REDZ STYLE BLOX FRUITS FINDER & HOPPER - MAIN ENTRY LOADER 🔥
+    REDZ STYLE BLOX FRUITS FINDER & SERVER HOPPER - MAIN ENTRY LOADER (v2.3)
     ===================================================================
     - Repository: slam27893-del/Script
     - Executor: Delta Mobile (Android / iOS) & PC Compatible
-    -------------------------------------------------------------------
-    - Loads the modular source (src/**) from the main branch.
-    - If any module fails to load, it falls back to the standalone
-      bundle.lua automatically.
-    - Re-execution safe: there is NO restart lock. Running this file
-      again shuts the previous instance down (threads, connections and
-      the old ScreenGui) and boots a brand new one.
-    ===================================================================
+    - Loads src/** modules; falls back to standalone bundle.lua if any fail.
+    - Re-execution safe: cancels threads, disconnects listeners, cleans
+      DeltaFloatBtn loop, shuts down Hop listener & old GUI before boot.
+    - Auto-starts AutoHop if Config.AutoHop == true; guards Session.Alive
+      after yielding Detector.ScanAll() calls.
 ]]
 
 local REPO_BASE = "https://raw.githubusercontent.com/slam27893-del/Script/main"
-
 local Players = game:GetService("Players")
-
 local GLOBAL_SESSION_KEY = "__DeltaBloxFruitsFinderSession"
 local GUI_NAME = "DeltaBloxFruitsFinder"
 
 local function getExecutorEnv()
     if type(getgenv) == "function" then
         local ok, env = pcall(getgenv)
-        if ok and type(env) == "table" then
-            return env
-        end
+        if ok and type(env) == "table" then return env end
     end
-    if type(_G) == "table" then
-        return _G
-    end
+    if type(_G) == "table" then return _G end
     return {}
 end
 
 local ENV = getExecutorEnv()
 
 local function isInstance(value)
-    if value == nil then
-        return false
-    end
-    local ok, name = pcall(function()
-        return value.Name
-    end)
+    if value == nil then return false end
+    local ok, name = pcall(function() return value.Name end)
     return ok and type(name) == "string"
 end
 
--- gethui() first, then CoreGui, then PlayerGui (always safe)
 local function getGuiParents()
     local parents = {}
     local seen = {}
-
     local function add(obj)
-        if obj == nil or seen[obj] then
-            return
-        end
+        if obj == nil or seen[obj] then return end
         seen[obj] = true
         if isInstance(obj) and type(obj.FindFirstChild) == "function" then
             parents[#parents + 1] = obj
@@ -63,32 +46,18 @@ local function getGuiParents()
 
     if type(gethui) == "function" then
         local ok, hidden = pcall(gethui)
-        if ok then
-            add(hidden)
-        end
+        if ok then add(hidden) end
     end
 
-    local okCore, coreGui = pcall(function()
-        return game:GetService("CoreGui")
-    end)
-    if okCore then
-        add(coreGui)
-    end
+    local okCore, coreGui = pcall(function() return game:GetService("CoreGui") end)
+    if okCore then add(coreGui) end
 
     local okPlayer, playerGui = pcall(function()
-        local localPlayer = Players.LocalPlayer
-        if not localPlayer then
-            return nil
-        end
-        local pg = localPlayer:FindFirstChild("PlayerGui")
-        if not pg then
-            pg = localPlayer:WaitForChild("PlayerGui", 10)
-        end
-        return pg
+        local lp = Players.LocalPlayer
+        if not lp then return nil end
+        return lp:FindFirstChild("PlayerGui") or lp:WaitForChild("PlayerGui", 10)
     end)
-    if okPlayer then
-        add(playerGui)
-    end
+    if okPlayer then add(playerGui) end
 
     return parents
 end
@@ -99,15 +68,20 @@ local function destroyOldGuis()
         local target = parent:FindFirstChild(GUI_NAME, true)
         while target and guard < 8 do
             guard = guard + 1
-            pcall(function()
-                target:Destroy()
-            end)
+            pcall(function() target:Destroy() end)
             target = parent:FindFirstChild(GUI_NAME, true)
+        end
+
+        local floatGuard = 0
+        local floatLeftover = parent:FindFirstChild("DeltaFloatBtn", true)
+        while floatLeftover and floatGuard < 8 do
+            floatGuard = floatGuard + 1
+            pcall(function() floatLeftover:Destroy() end)
+            floatLeftover = parent:FindFirstChild("DeltaFloatBtn", true)
         end
     end
 end
 
--- Shuts down a previous run (modular OR bundle) before starting this one
 local function shutdownPrevious()
     local previous = ENV[GLOBAL_SESSION_KEY]
     if type(previous) ~= "table" then
@@ -119,8 +93,12 @@ local function shutdownPrevious()
         if type(previous.Destroy) == "function" then
             previous.Destroy(previous)
         else
-            if type(previous.Hop) == "table" and type(previous.Hop.StopAutoHop) == "function" then
-                previous.Hop.StopAutoHop()
+            if type(previous.Hop) == "table" then
+                if type(previous.Hop.Destroy) == "function" then
+                    previous.Hop.Destroy()
+                elseif type(previous.Hop.StopAutoHop) == "function" then
+                    previous.Hop.StopAutoHop()
+                end
             end
             if type(previous.Threads) == "table" then
                 for _, thread in ipairs(previous.Threads) do
@@ -129,15 +107,11 @@ local function shutdownPrevious()
             end
             if type(previous.Connections) == "table" then
                 for _, connection in ipairs(previous.Connections) do
-                    pcall(function()
-                        connection:Disconnect()
-                    end)
+                    pcall(function() connection:Disconnect() end)
                 end
             end
             if previous.ScreenGui then
-                pcall(function()
-                    previous.ScreenGui:Destroy()
-                end)
+                pcall(function() previous.ScreenGui:Destroy() end)
             end
         end
     end)
@@ -146,7 +120,6 @@ local function shutdownPrevious()
     return true
 end
 
--- Session of this run: tracks threads and event connections
 local Session = {
     Kind = "modular",
     GuiName = GUI_NAME,
@@ -175,9 +148,7 @@ end
 
 function Session.Spawn(fn, arg1, arg2)
     local thread = task.spawn(function()
-        if not Session.Alive then
-            return
-        end
+        if not Session.Alive then return end
         local ok, err = pcall(fn, arg1, arg2)
         if not ok then
             warn("[MainLoader] Thread error: " .. tostring(err))
@@ -187,9 +158,7 @@ function Session.Spawn(fn, arg1, arg2)
 end
 
 function Session.Destroy()
-    if Session.Cleaned then
-        return
-    end
+    if Session.Cleaned then return end
     Session.Cleaned = true
     Session.Alive = false
 
@@ -200,58 +169,61 @@ function Session.Destroy()
             end
         end)
     end
-    Session.Threads = {}
+    table.clear(Session.Threads)
 
     for _, connection in ipairs(Session.Connections) do
-        pcall(function()
-            connection:Disconnect()
-        end)
+        pcall(function() connection:Disconnect() end)
     end
-    Session.Connections = {}
+    table.clear(Session.Connections)
 
-    if Session.Hop and type(Session.Hop.StopAutoHop) == "function" then
-        pcall(Session.Hop.StopAutoHop)
+    if Session.Hop then
+        if type(Session.Hop.Destroy) == "function" then
+            pcall(Session.Hop.Destroy)
+        elseif type(Session.Hop.StopAutoHop) == "function" then
+            pcall(Session.Hop.StopAutoHop)
+        end
     end
 
     if Session.UI and type(Session.UI.Destroy) == "function" then
         pcall(Session.UI.Destroy, Session.UI)
     end
     if Session.ScreenGui then
-        pcall(function()
-            Session.ScreenGui:Destroy()
-        end)
+        pcall(function() Session.ScreenGui:Destroy() end)
     end
     Session.ScreenGui = nil
 
+    if ENV[GLOBAL_SESSION_KEY] == Session then
+        ENV[GLOBAL_SESSION_KEY] = nil
+    end
+
     destroyOldGuis()
-    print("[MainLoader] Previous instance shut down cleanly (re-execution safe).")
+    print("[MainLoader] Previous instance shut down cleanly.")
 end
 
--- Helper to safely load remote Lua files
 local function loadModule(relPath)
     local url = REPO_BASE .. "/" .. relPath
-    local success, content = pcall(function()
-        return game:HttpGet(url)
-    end)
-    if success and content and #content > 10 then
+    local success, content = pcall(function() return game:HttpGet(url) end)
+    if success and type(content) == "string" and #content > 10 then
         local chunk, err = loadstring(content)
         if chunk then
-            return chunk()
+            local okRun, mod = pcall(chunk)
+            if okRun then
+                return mod
+            end
+            warn("[MainLoader] Runtime error in " .. relPath .. ": " .. tostring(mod))
         else
-            warn("[MainLoader] Syntax error in module " .. relPath .. ": " .. tostring(err))
+            warn("[MainLoader] Syntax error in " .. relPath .. ": " .. tostring(err))
         end
     else
-        warn("[MainLoader] Could not fetch remote module " .. relPath .. ", falling back...")
+        warn("[MainLoader] Could not fetch " .. relPath .. ", falling back...")
     end
     return nil
 end
 
--- Forward declaration (defined after Start, used inside it)
 local StartBundle
 
--- Try loading modular components first, fallback to self-contained bundle
 local function Start()
-    print("[DeltaBlox] Bootstrapping Redz Style Blox Fruits Finder...")
+    print("[DeltaBlox] Bootstrapping Blox Fruits Finder v2.3...")
 
     local Constants = loadModule("src/core/constants.lua")
     local Utils = loadModule("src/core/utils.lua")
@@ -262,53 +234,76 @@ local function Start()
     local UI = loadModule("src/modules/ui.lua")
 
     if Constants and Utils and Config and Detector and Hop and Notifier and UI then
-        -- Modules are ready: shut down the previous run and register this one
         local wasRestart = shutdownPrevious()
         ENV[GLOBAL_SESSION_KEY] = Session
         Session.Hop = Hop
 
-        Utils.Notify("Delta Blox Fruits", "Modules loaded successfully!", 3)
-        local uiInstance = UI.Create(Config, Constants, Utils, Detector, Hop, Notifier)
+        if Utils.SnapshotConfig and Utils.SetDefaultConfig then
+            Utils.SetDefaultConfig(Utils.SnapshotConfig(Config))
+        end
+        if Utils.LoadConfig then
+            Utils.LoadConfig(Config)
+        end
+
+        Utils.Notify("Delta Blox Fruits", "Modules loaded (v2.3)!", 3)
+        local uiInstance = UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, function()
+            Session.Destroy()
+        end)
         if not uiInstance then
             warn("[MainLoader] UI failed to initialize, falling back to bundle.lua...")
-            ENV[GLOBAL_SESSION_KEY] = nil
+            Session.Destroy()
             return StartBundle()
         end
         Session.UI = uiInstance
         Session.ScreenGui = uiInstance.ScreenGui
 
-        Session.Spawn(function()
-            task.wait(2)
-            if not Session.Alive then return end
-            local res = Detector.ScanAll(Config, Constants)
-            UI.HandleScanResults(res, Config, Constants, Utils, Notifier)
-            if uiInstance.TabLive then
-                UI.RenderLiveResults(uiInstance.TabLive, res, Config, Constants, Utils)
-            end
-        end)
+        if Config.AutoHop then
+            Hop.StartAutoHop(game.PlaceId, Config, Utils, function()
+                local res = Detector.ScanAll(Config, Constants, Utils)
+                if not Session.Alive then return res end
+                UI.HandleScanResults(res, Config, Constants, Utils, Notifier)
+                if uiInstance.TabLive and uiInstance.TabLive.Parent then
+                    UI.RenderLiveResults(uiInstance.TabLive, res, Config, Constants, Utils)
+                end
+                return res
+            end, function()
+                if Session.Alive and uiInstance.SetHopToggleUI then
+                    uiInstance.SetHopToggleUI(false)
+                end
+            end)
+        else
+            Session.Spawn(function()
+                task.wait(2)
+                if not Session.Alive then return end
+                local res = Detector.ScanAll(Config, Constants, Utils)
+                if not Session.Alive then return end
+                UI.HandleScanResults(res, Config, Constants, Utils, Notifier)
+                if uiInstance.TabLive and uiInstance.TabLive.Parent then
+                    UI.RenderLiveResults(uiInstance.TabLive, res, Config, Constants, Utils)
+                end
+            end)
+        end
 
         if wasRestart then
-            Utils.Notify("Restarted successfully ✅", "The previous instance was removed and a fresh instance was started successfully.", 4)
+            Utils.Notify("Restarted ✅", "Previous instance removed, v2.3 running.", 4)
         end
         print("[MainLoader] Modular initialization complete.")
     else
-        -- Fallback to standalone bundle
         StartBundle()
     end
 end
 
--- Fallback: download and run the self-contained bundle.lua
 StartBundle = function()
     warn("[MainLoader] Modular load incomplete, executing bundle.lua...")
-    local bundleSuccess, bundleCode = pcall(function()
+    local ok, bundleCode = pcall(function()
         return game:HttpGet(REPO_BASE .. "/bundle.lua")
     end)
-    if bundleSuccess and bundleCode then
-        local chunk = loadstring(bundleCode)
+    if ok and type(bundleCode) == "string" and #bundleCode > 10 then
+        local chunk, err = loadstring(bundleCode)
         if chunk then
             chunk()
         else
-            error("[MainLoader] bundle.lua has a syntax error!")
+            error("[MainLoader] bundle.lua syntax error: " .. tostring(err))
         end
     else
         error("[MainLoader] Failed to download bundle.lua!")
