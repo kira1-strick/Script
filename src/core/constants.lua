@@ -1,5 +1,5 @@
 --[[
-    Blox Fruits Constants & Database (v2.2 - Updated Dec 2026)
+    Blox Fruits Constants & Database (v2.4 - Updated Dec 2026)
     Reflects Update 28-30 fruit reworks/renames (Blade, Eagle, Creation,
     Lightning, Tiger, Magnet), updated prices/rarities, renamed LSD swords
     (Saishi, Oroshi, Shizu), and Sea 1-3 boss additions/renames.

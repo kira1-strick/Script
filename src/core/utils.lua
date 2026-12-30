@@ -1,5 +1,5 @@
 --[[
-    Blox Fruits Utils - Mobile / Delta Optimized (v2.3 Patched)
+    Blox Fruits Utils - Mobile / Delta Optimized (v2.4 Patched)
     Handles HTTP requests, clipboard, multitouch-safe dragging, notifications,
     audio, formatting helpers, viewport helper, and safe read-only CommF_ lookup.
 ]]
@@ -134,15 +134,86 @@ function Utils.GetCurrentSea()
 end
 
 -- Safe lookup for Blox Fruits CommF_ RemoteFunction (read-only helper)
+-- Returns (commInstance, pathLabel) - callers reading 1 value remain compatible.
 function Utils.GetCommF()
-    local ok, comm = pcall(function()
+    local ok, comm, path = pcall(function()
         local remotes = ReplicatedStorage:FindFirstChild("Remotes")
-        return remotes and remotes:FindFirstChild("CommF_")
+        if remotes then
+            local found = remotes:FindFirstChild("CommF_")
+            if found then
+                return found, "ReplicatedStorage.Remotes.CommF_"
+            end
+        end
+        return nil, nil
     end)
     if ok and comm and comm:IsA("RemoteFunction") then
-        return comm
+        return comm, path
     end
-    return nil
+    return nil, nil
+end
+
+-- Strictly read-only remote discovery (NEVER invokes/fires any remote)
+-- Lists children of ReplicatedStorage.Remotes and ReplicatedStorage.Modules.Net (if present)
+function Utils.InspectRemotes(maxPerFolder)
+    local cap = math.max(10, math.min(120, math.floor(tonumber(maxPerFolder) or 60)))
+    local info = {
+        PlaceId = game.PlaceId,
+        JobId = tostring(game.JobId or ""),
+        Sea = Utils.GetCurrentSea(),
+        CommFFound = false,
+        CommFClass = nil,
+        CommFPath = nil,
+        RemotesFolderFound = false,
+        RemotesCount = 0,
+        Remotes = {},
+        RemotesTruncated = false,
+        NetFolderFound = false,
+        NetCount = 0,
+        NetRemotes = {},
+        NetTruncated = false,
+    }
+
+    pcall(function()
+        local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+        if remotes then
+            info.RemotesFolderFound = true
+            local children = remotes:GetChildren()
+            info.RemotesCount = #children
+            table.sort(children, function(a, b) return a.Name < b.Name end)
+            for i, child in ipairs(children) do
+                if child.Name == "CommF_" then
+                    info.CommFFound = true
+                    info.CommFClass = child.ClassName
+                    info.CommFPath = "ReplicatedStorage.Remotes.CommF_"
+                end
+                if i <= cap then
+                    info.Remotes[#info.Remotes + 1] = child.Name .. " (" .. child.ClassName .. ")"
+                else
+                    info.RemotesTruncated = true
+                end
+            end
+        end
+    end)
+
+    pcall(function()
+        local modules = ReplicatedStorage:FindFirstChild("Modules")
+        local net = modules and modules:FindFirstChild("Net")
+        if net then
+            info.NetFolderFound = true
+            local children = net:GetChildren()
+            info.NetCount = #children
+            table.sort(children, function(a, b) return a.Name < b.Name end)
+            for i, child in ipairs(children) do
+                if i <= cap then
+                    info.NetRemotes[#info.NetRemotes + 1] = child.Name .. " (" .. child.ClassName .. ")"
+                else
+                    info.NetTruncated = true
+                end
+            end
+        end
+    end)
+
+    return info
 end
 
 -- Live Instance Position Resolver (BasePart, Model, or Tool)
@@ -330,9 +401,256 @@ function Utils.MakeDraggable(handle, target, keepInsideScreen)
 end
 
 -- ==========================================
--- CONFIG PERSISTENCE (DeltaBlox_Config.json)
+-- WORKSPACE FOLDER ISOLATION & DEDUPLICATION
 -- ==========================================
+local DATA_FOLDER = "DeltaBloxFruits"
 local CONFIG_FILE_NAME = "DeltaBlox_Config.json"
+local HOP_CACHE_FILE_NAME = "DeltaBlox_HopCache.json"
+local MANAGED_FILES = { CONFIG_FILE_NAME, HOP_CACHE_FILE_NAME }
+
+local storageStats = {
+    Folder = DATA_FOLDER,
+    FolderReady = false,
+    Migrated = {},
+    DeletedDuplicates = {},
+    LastCleanupAt = 0,
+}
+
+local function safeIsFolder(path)
+    if type(isfolder) ~= "function" then return false, false end
+    local ok, exists = pcall(isfolder, path)
+    return ok, (ok and exists == true)
+end
+
+local function safeMakeFolder(path)
+    if type(makefolder) ~= "function" then return false end
+    local ok = pcall(makefolder, path)
+    return ok
+end
+
+local function safeIsFile(path)
+    if type(isfile) ~= "function" then return false, false end
+    local ok, exists = pcall(isfile, path)
+    return ok, (ok and exists == true)
+end
+
+local function safeReadFile(path)
+    if type(readfile) ~= "function" then return nil end
+    local ok, content = pcall(readfile, path)
+    if ok and type(content) == "string" then
+        return content
+    end
+    return nil
+end
+
+local function safeWriteFile(path, content)
+    if type(writefile) ~= "function" then return false end
+    local ok = pcall(writefile, path, content)
+    return ok
+end
+
+local function safeDelFile(path)
+    if type(delfile) ~= "function" then return false end
+    local ok = pcall(delfile, path)
+    return ok
+end
+
+local function hasPathSeparator(p)
+    local s = tostring(p or "")
+    return s:find("/", 1, true) ~= nil or s:find("\\", 1, true) ~= nil
+end
+
+local function extractBaseName(path)
+    local s = tostring(path or ""):gsub("\\", "/")
+    return s:match("([^/]+)$") or s
+end
+
+local function appendUnique(list, item)
+    for _, v in ipairs(list) do
+        if v == item then return end
+    end
+    list[#list + 1] = item
+end
+
+function Utils.GetDataFolder()
+    return DATA_FOLDER
+end
+
+function Utils.GetManagedFiles()
+    local copy = {}
+    for i, name in ipairs(MANAGED_FILES) do
+        copy[i] = name
+    end
+    return copy
+end
+
+function Utils.EnsureDataFolder()
+    local canCheck, exists = safeIsFolder(DATA_FOLDER)
+    if canCheck and exists then
+        storageStats.FolderReady = true
+        return true
+    end
+
+    if type(makefolder) == "function" then
+        safeMakeFolder(DATA_FOLDER)
+        local recheckOk, nowExists = safeIsFolder(DATA_FOLDER)
+        if recheckOk then
+            storageStats.FolderReady = nowExists
+            return nowExists
+        end
+        -- Executor supports makefolder but not isfolder
+        storageStats.FolderReady = true
+        return true
+    end
+
+    storageStats.FolderReady = false
+    return false
+end
+
+function Utils.GetDataFilePath(fileName)
+    local target = tostring(fileName or CONFIG_FILE_NAME)
+    if hasPathSeparator(target) then
+        return target
+    end
+    if Utils.EnsureDataFolder() then
+        return DATA_FOLDER .. "/" .. target
+    end
+    return target
+end
+
+-- Resolves a workspace JSON filename to DeltaBloxFruits/<fileName>.
+-- Deduplication rules:
+--   1. Both inside folder and root exist -> keep inside copy as main, destroy root copy.
+--   2. Only root exists -> copy into folder, verify write succeeded, then destroy root copy.
+--   3. Only inside exists / neither -> return inside path directly.
+function Utils.ResolveDataFile(fileName)
+    local target = tostring(fileName or CONFIG_FILE_NAME)
+    if hasPathSeparator(target) then
+        return target, "custom"
+    end
+
+    if not Utils.EnsureDataFolder() then
+        return target, "no_folder_support"
+    end
+
+    local insidePath = DATA_FOLDER .. "/" .. target
+    local rootPath = target
+    local _, insideExists = safeIsFile(insidePath)
+    local _, rootExists = safeIsFile(rootPath)
+
+    if insideExists and rootExists then
+        if safeDelFile(rootPath) then
+            appendUnique(storageStats.DeletedDuplicates, rootPath)
+            print("[DeltaBlox] Destroyed duplicate root file: " .. rootPath .. " (keeping " .. insidePath .. ")")
+        else
+            warn("[DeltaBlox] Failed to delete duplicate root file: " .. rootPath)
+        end
+        return insidePath, "deduped"
+    elseif (not insideExists) and rootExists then
+        local content = safeReadFile(rootPath)
+        if content ~= nil and safeWriteFile(insidePath, content) then
+            local canCheckInside, written = safeIsFile(insidePath)
+            local writtenOk = (not canCheckInside) or written
+            local verifyContent = safeReadFile(insidePath)
+            if writtenOk and (verifyContent == nil or #verifyContent == #content) then
+                if safeDelFile(rootPath) then
+                    appendUnique(storageStats.Migrated, target)
+                    print("[DeltaBlox] Migrated " .. rootPath .. " -> " .. insidePath .. " and removed root copy.")
+                end
+                return insidePath, "migrated"
+            end
+        end
+        warn("[DeltaBlox] Migration failed for " .. rootPath .. "; using root copy safely until write succeeds.")
+        return rootPath, "migration_failed"
+    end
+
+    return insidePath, insideExists and "inside" or "new"
+end
+
+-- Cleans duplicate JSON files at workspace root that also exist inside DeltaBloxFruits/.
+-- Safe: only deletes a root file when an exact matching managed filename OR exact matching
+-- .json filename exists inside DeltaBloxFruits/ (never touches unrelated scripts' files).
+function Utils.CleanupRootDuplicates(extraFileNames)
+    local result = {
+        Folder = DATA_FOLDER,
+        FolderReady = Utils.EnsureDataFolder(),
+        Migrated = {},
+        DeletedDuplicates = {},
+    }
+    if not result.FolderReady then
+        return result
+    end
+
+    local candidates = {}
+    local seen = {}
+    local function addCandidate(name)
+        local base = extractBaseName(name)
+        if base == "" or base:find("%.%.", 1, true) then return end
+        if not seen[base] then
+            seen[base] = true
+            candidates[#candidates + 1] = base
+        end
+    end
+
+    for _, name in ipairs(MANAGED_FILES) do
+        addCandidate(name)
+    end
+    if type(extraFileNames) == "table" then
+        for _, name in ipairs(extraFileNames) do
+            addCandidate(name)
+        end
+    end
+
+    -- Also catch any extra *.json placed inside DeltaBloxFruits/ that has an identical duplicate at root
+    if type(listfiles) == "function" then
+        local okList, entries = pcall(listfiles, DATA_FOLDER)
+        if okList and type(entries) == "table" then
+            for _, entry in ipairs(entries) do
+                local base = extractBaseName(entry)
+                if base:lower():sub(-5) == ".json" and base ~= "" and not base:find("%.%.", 1, true) then
+                    local insidePath = DATA_FOLDER .. "/" .. base
+                    local _, insideOk = safeIsFile(insidePath)
+                    local _, rootOk = safeIsFile(base)
+                    if insideOk and rootOk then
+                        addCandidate(base)
+                    end
+                end
+            end
+        end
+    end
+
+    for _, base in ipairs(candidates) do
+        local _, status = Utils.ResolveDataFile(base)
+        if status == "migrated" then
+            result.Migrated[#result.Migrated + 1] = base
+        elseif status == "deduped" then
+            result.DeletedDuplicates[#result.DeletedDuplicates + 1] = base
+        end
+    end
+
+    storageStats.LastCleanupAt = os.time()
+    return result
+end
+
+function Utils.GetStorageStatus()
+    local migCopy = {}
+    for i, v in ipairs(storageStats.Migrated) do migCopy[i] = v end
+    local delCopy = {}
+    for i, v in ipairs(storageStats.DeletedDuplicates) do delCopy[i] = v end
+    return {
+        Folder = DATA_FOLDER,
+        FolderReady = storageStats.FolderReady,
+        ConfigPath = Utils.GetDataFilePath(CONFIG_FILE_NAME),
+        HopCachePath = Utils.GetDataFilePath(HOP_CACHE_FILE_NAME),
+        Migrated = migCopy,
+        DeletedDuplicates = delCopy,
+        LastCleanupAt = storageStats.LastCleanupAt,
+    }
+end
+
+-- ==========================================
+-- CONFIG PERSISTENCE (DeltaBloxFruits/DeltaBlox_Config.json)
+-- ==========================================
 local DEFAULT_CONFIG_SNAPSHOT = nil
 local CONFIG_KEYS = {
     "WebhookURL",
@@ -348,6 +666,7 @@ local CONFIG_KEYS = {
     "StrictFullMoon",
     "DetectSwordDealer",
     "UseRemoteCheck",
+    "RemoteTimeoutSeconds",
     "AutoHop",
     "HopDelay",
     "MaxServerPlayers",
@@ -357,6 +676,7 @@ local CONFIG_KEYS = {
     "HopMaxPages",
     "ServerPoolTTLSeconds",
     "HopCacheTTLSeconds",
+    "RestrictedTTLSeconds",
     "AutoStayOnFind",
     "AutoTeleport",
     "SoundAlert",
@@ -408,7 +728,7 @@ function Utils.SanitizeConfig(Config)
     end
 
     if Config.ServerSortOrder ~= "Asc" and Config.ServerSortOrder ~= "Desc" then
-        Config.ServerSortOrder = "Asc"
+        Config.ServerSortOrder = "Desc"
     end
 
     if not isFiniteNumber(Config.HopDelay) or Config.HopDelay < 0 then
@@ -416,13 +736,13 @@ function Utils.SanitizeConfig(Config)
     end
 
     if not isFiniteNumber(Config.MinServerPlayers) or Config.MinServerPlayers < 1 then
-        Config.MinServerPlayers = 2
+        Config.MinServerPlayers = 4
     else
         Config.MinServerPlayers = math.floor(Config.MinServerPlayers)
     end
 
     if not isFiniteNumber(Config.MaxServerPlayers) or Config.MaxServerPlayers < Config.MinServerPlayers then
-        Config.MaxServerPlayers = math.max(9, Config.MinServerPlayers)
+        Config.MaxServerPlayers = math.max(10, Config.MinServerPlayers)
     else
         Config.MaxServerPlayers = math.floor(Config.MaxServerPlayers)
     end
@@ -434,13 +754,25 @@ function Utils.SanitizeConfig(Config)
     end
 
     if not isFiniteNumber(Config.ServerPoolTTLSeconds) then
-        Config.ServerPoolTTLSeconds = 45
+        Config.ServerPoolTTLSeconds = 30
     else
         Config.ServerPoolTTLSeconds = math.max(10, math.min(180, math.floor(Config.ServerPoolTTLSeconds)))
     end
 
     if not isFiniteNumber(Config.HopCacheTTLSeconds) or Config.HopCacheTTLSeconds < 60 then
         Config.HopCacheTTLSeconds = 1800
+    end
+
+    if not isFiniteNumber(Config.RestrictedTTLSeconds) then
+        Config.RestrictedTTLSeconds = 600
+    else
+        Config.RestrictedTTLSeconds = math.max(60, math.min(3600, math.floor(Config.RestrictedTTLSeconds)))
+    end
+
+    if not isFiniteNumber(Config.RemoteTimeoutSeconds) then
+        Config.RemoteTimeoutSeconds = 3
+    else
+        Config.RemoteTimeoutSeconds = math.max(1, math.min(10, math.floor(Config.RemoteTimeoutSeconds)))
     end
 
     if not isFiniteNumber(Config.AlertCooldownSeconds) or Config.AlertCooldownSeconds < 0 then
@@ -452,14 +784,15 @@ end
 
 function Utils.LoadConfig(Config, fileName)
     if type(Config) ~= "table" then return false end
-    local targetFile = fileName or CONFIG_FILE_NAME
+    local rawName = fileName or CONFIG_FILE_NAME
     if type(readfile) ~= "function" or type(isfile) ~= "function" then
         Utils.SanitizeConfig(Config)
         return false
     end
 
+    local targetFile = Utils.ResolveDataFile(rawName)
     local loaded = false
-    local okCheck, exists = pcall(isfile, targetFile)
+    local okCheck, exists = safeIsFile(targetFile)
     if okCheck and exists then
         pcall(function()
             local content = readfile(targetFile)
@@ -486,12 +819,20 @@ function Utils.SaveConfig(Config, fileName)
     if type(Config) ~= "table" or type(writefile) ~= "function" then
         return false
     end
-    local targetFile = fileName or CONFIG_FILE_NAME
+    local rawName = fileName or CONFIG_FILE_NAME
     Utils.SanitizeConfig(Config)
     local payload = Utils.SnapshotConfig(Config)
-    local ok = pcall(function()
-        writefile(targetFile, Utils.JsonEncode(payload))
-    end)
+    local targetFile = Utils.GetDataFilePath(rawName)
+    local ok = safeWriteFile(targetFile, Utils.JsonEncode(payload))
+
+    -- If saving inside DATA_FOLDER succeeded, destroy any stray root duplicate
+    if ok and (not hasPathSeparator(rawName)) and targetFile ~= rawName then
+        local _, rootExists = safeIsFile(rawName)
+        if rootExists and safeDelFile(rawName) then
+            appendUnique(storageStats.DeletedDuplicates, rawName)
+            print("[DeltaBlox] Destroyed stray root duplicate on save: " .. rawName)
+        end
+    end
     return ok
 end
 
@@ -507,14 +848,21 @@ function Utils.ResetConfig(Config, defaults, fileName)
     end
     Utils.SanitizeConfig(Config)
 
-    local targetFile = fileName or CONFIG_FILE_NAME
+    local rawName = fileName or CONFIG_FILE_NAME
+    local targetFile = Utils.GetDataFilePath(rawName)
     if type(delfile) == "function" and type(isfile) == "function" then
-        local okCheck, exists = pcall(isfile, targetFile)
-        if okCheck and exists then
-            pcall(delfile, targetFile)
+        local _, existsInside = safeIsFile(targetFile)
+        if existsInside then
+            safeDelFile(targetFile)
+        end
+        if (not hasPathSeparator(rawName)) and targetFile ~= rawName then
+            local _, existsRoot = safeIsFile(rawName)
+            if existsRoot then
+                safeDelFile(rawName)
+            end
         end
     else
-        Utils.SaveConfig(Config, targetFile)
+        Utils.SaveConfig(Config, rawName)
     end
     return true
 end
