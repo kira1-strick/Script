@@ -1,24 +1,28 @@
 --[[
     ===================================================================
-    REDZ STYLE BLOX FRUITS FINDER & SERVER HOPPER (DELTA MOBILE v2.4)
+    REDZ STYLE BLOX FRUITS FINDER & SERVER HOPPER (DELTA MOBILE v2.6.1)
     ===================================================================
-    - Auto-bundled from src/** so standalone & modular versions match 100%
+    - Auto-bundled standalone from src/** (zero external module fetch)
     - Target Executor: Delta Mobile (Android / iOS) & PC Compatible
-    - Patch v2.2:
-      * Exact-first + gated substring fruit matching, attribute check, no void TP
-      * Boss Sea check, [Lv. ...] stripping, rip_indra True Form, min 1% HP alive
-      * Mirage/Kitsune Island TP card, BoolValue Full Moon fix, Sea 2 LSD check
-      * Multitouch drag, strict Webhook URL + HTTP status check, 3-state filter
-    - Patch v2.3:
-      * Config persistence, serverPool cache, Retry-After + 429 backoff
-      * Note: queue_on_teleport intentionally omitted (place in Delta Auto Execute)
-    - Patch v2.4:
-      * Error 773 fix: TeleportInitFailed classification, 10m restrictedJobIds blacklist,
-        isTeleporting lock (12s), single-owner AutoHop loop, Desc default, Min=4/Max=10
-      * Folder-isolated workspace storage (DeltaBloxFruits/): auto-migrates root JSON
-        and destroys duplicate root JSON files so inside-folder copy stays main
-      * Hardened read-only CommF_ ("EliteHunter", "Progress"): Sea 3 check, timeout guard,
-        negative cache per JobId, safe table formatting + Read-Only Remote Inspector
+    - Patch v2.2 - v2.4:
+      * Exact-first + gated substring fruit matching, void TP guard, Sea/HP boss checks
+      * Mirage/Kitsune TP card, BoolValue Full Moon fix, Sea 2 LSD check, 3-state filter
+      * Folder-isolated storage (DeltaBloxFruits/), Error 773 blacklist, multitouch drag
+      * Read-only CommF_ ("EliteHunter", "Progress") + Remote Inspector
+    - Patch v2.5:
+      * Persistent HopCache v2 (visited + 773 restricted + 60-server pool + 429 cooldown)
+      * Auto-upgrade legacy (< v2.5) DeltaBlox_Config.json + normalized HttpRequest
+    - Patch v2.6 (Hybrid Fast-Hop & Auto-Store):
+      * ReplicatedStorage.__ServerBrowser primary source (0 HTTP requests)
+      * Auto-store picked fruit via CommF_ ("StoreFruit") + SkipFullFruit (never drops)
+      * FastScanDelay + EmptyServerHopDelay + FullStorageAction ("Hop" / "Stop")
+    - Patch v2.6.1 (Zero-429 Guarantee & Speed Fix):
+      * UseGamesApiFallback = false by default (__ServerBrowser -> random matchmaking, 0% HTTP 429)
+      * UI toggle to opt-in Games V1 API fallback + v2.6.1 title & ConfigVersion = 27 auto-upgrade
+      * Faster hopping: BrowserMaxPagesPerFetch = 3 (early stop), TELEPORT_LOCK_SECONDS = 6s,
+        FastScanDelay = 0.8s, EmptyServerHopDelay = 0.1s, check InvokeServer("teleport") return
+      * HandleScanResults: 0.6s polling (0.1s steps) for picked fruit tool; clears HasTarget when
+        all fruits are stored and/or skipped (no other targets) so AutoHop leaves immediately
 ]]
 
 -----------------------------------------------------------------------
@@ -408,7 +412,7 @@ end)()
 local Utils = (function()
 -- src/core/utils.lua
 --[[
-    Blox Fruits Utils - Mobile / Delta Optimized (v2.4 Patched)
+    Blox Fruits Utils - Mobile / Delta Optimized (v2.6.1 Patched)
     Handles HTTP requests, clipboard, multitouch-safe dragging, notifications,
     audio, formatting helpers, viewport helper, and safe read-only CommF_ lookup.
 ]]
@@ -449,7 +453,31 @@ function Utils.GetMaxPlayers()
     return 12
 end
 
--- Delta Mobile Compatible HTTP Request Wrapper
+-- Delta Mobile Compatible HTTP Request Wrapper (normalized + HttpGet fallback)
+local function normalizeHttpResponse(raw)
+    if type(raw) ~= "table" then
+        return raw
+    end
+    local status = raw.StatusCode
+    if status == nil then status = raw.status_code end
+    if status == nil then status = raw.Status end
+    local body = raw.Body
+    if body == nil then body = raw.body end
+    local headers = raw.Headers
+    if headers == nil then headers = raw.headers end
+    local success = raw.Success
+    if success == nil then success = raw.success end
+    if success == nil and type(status) == "number" then
+        success = (status >= 200 and status < 300)
+    end
+    return {
+        Success = success,
+        StatusCode = tonumber(status),
+        Body = body,
+        Headers = headers,
+    }
+end
+
 function Utils.HttpRequest(options)
     local requestFn = (syn and syn.request)
         or (http and http.request)
@@ -457,21 +485,39 @@ function Utils.HttpRequest(options)
         or request
         or (fluxus and fluxus.request)
 
-    if not requestFn then
-        warn("[DeltaUtils] No compatible HTTP request function found in executor!")
-        return nil, "No HTTP function"
+    if requestFn then
+        local success, response = pcall(function()
+            return requestFn(options)
+        end)
+
+        if not success then
+            warn("[DeltaUtils] HTTP Request failed: " .. tostring(response))
+            return nil, response
+        end
+
+        return normalizeHttpResponse(response)
     end
 
-    local success, response = pcall(function()
-        return requestFn(options)
-    end)
-
-    if not success then
-        warn("[DeltaUtils] HTTP Request failed: " .. tostring(response))
-        return nil, response
+    -- Fallback to game:HttpGet strictly for GET requests if executor lacks request()
+    local method = options and options.Method and string.upper(tostring(options.Method)) or "GET"
+    local url = options and options.Url
+    if method == "GET" and type(url) == "string" and url ~= "" then
+        local okGet, body = pcall(function()
+            return game:HttpGet(url)
+        end)
+        if okGet and type(body) == "string" then
+            return {
+                Success = true,
+                StatusCode = 200,
+                Body = body,
+                Headers = {},
+            }
+        end
+        return nil, tostring(body or "HttpGet failed")
     end
 
-    return response
+    warn("[DeltaUtils] No compatible HTTP request function found in executor!")
+    return nil, "No HTTP function"
 end
 
 -- Delta Mobile Compatible Clipboard Helper
@@ -1061,7 +1107,9 @@ end
 -- CONFIG PERSISTENCE (DeltaBloxFruits/DeltaBlox_Config.json)
 -- ==========================================
 local DEFAULT_CONFIG_SNAPSHOT = nil
+local CONFIG_SCHEMA_VERSION = 27
 local CONFIG_KEYS = {
+    "ConfigVersion",
     "WebhookURL",
     "WebhookEnabled",
     "FruitFilter",
@@ -1086,6 +1134,21 @@ local CONFIG_KEYS = {
     "ServerPoolTTLSeconds",
     "HopCacheTTLSeconds",
     "RestrictedTTLSeconds",
+    "FallbackRandomTeleport",
+    "DirectRandomHop",
+    "UseGamesApiFallback",
+    "UseHybridHop",
+    "PreferServerBrowser",
+    "BrowserMaxPagesPerFetch",
+    "BrowserTotalPages",
+    "BrowserCooldownSeconds",
+    "FastScanDelay",
+    "EmptyServerHopDelay",
+    "AutoStoreFruit",
+    "MaxStoreRetries",
+    "StoreRetryDelay",
+    "SkipFullFruit",
+    "FullStorageAction",
     "AutoStayOnFind",
     "AutoTeleport",
     "SoundAlert",
@@ -1136,36 +1199,116 @@ function Utils.SanitizeConfig(Config)
         Config.NotifyAllFruits = false
     end
 
+    if not isFiniteNumber(Config.ConfigVersion) or Config.ConfigVersion < CONFIG_SCHEMA_VERSION then
+        Config.ConfigVersion = CONFIG_SCHEMA_VERSION
+    else
+        Config.ConfigVersion = math.floor(Config.ConfigVersion)
+    end
+
     if Config.ServerSortOrder ~= "Asc" and Config.ServerSortOrder ~= "Desc" then
-        Config.ServerSortOrder = "Desc"
+        Config.ServerSortOrder = "Asc"
     end
 
     if not isFiniteNumber(Config.HopDelay) or Config.HopDelay < 0 then
-        Config.HopDelay = 8
+        Config.HopDelay = 12
     end
 
     if not isFiniteNumber(Config.MinServerPlayers) or Config.MinServerPlayers < 1 then
-        Config.MinServerPlayers = 4
+        Config.MinServerPlayers = 2
     else
         Config.MinServerPlayers = math.floor(Config.MinServerPlayers)
     end
 
     if not isFiniteNumber(Config.MaxServerPlayers) or Config.MaxServerPlayers < Config.MinServerPlayers then
-        Config.MaxServerPlayers = math.max(10, Config.MinServerPlayers)
+        Config.MaxServerPlayers = math.max(11, Config.MinServerPlayers)
     else
         Config.MaxServerPlayers = math.floor(Config.MaxServerPlayers)
     end
 
     if not isFiniteNumber(Config.HopMaxPages) then
-        Config.HopMaxPages = 7
+        Config.HopMaxPages = 2
     else
-        Config.HopMaxPages = math.max(1, math.min(7, math.floor(Config.HopMaxPages)))
+        Config.HopMaxPages = math.max(1, math.min(5, math.floor(Config.HopMaxPages)))
     end
 
     if not isFiniteNumber(Config.ServerPoolTTLSeconds) then
-        Config.ServerPoolTTLSeconds = 30
+        Config.ServerPoolTTLSeconds = 180
     else
-        Config.ServerPoolTTLSeconds = math.max(10, math.min(180, math.floor(Config.ServerPoolTTLSeconds)))
+        Config.ServerPoolTTLSeconds = math.max(10, math.min(600, math.floor(Config.ServerPoolTTLSeconds)))
+    end
+
+    if type(Config.FallbackRandomTeleport) ~= "boolean" then
+        Config.FallbackRandomTeleport = true
+    end
+
+    if type(Config.DirectRandomHop) ~= "boolean" then
+        Config.DirectRandomHop = false
+    end
+
+    if type(Config.UseGamesApiFallback) ~= "boolean" then
+        Config.UseGamesApiFallback = false
+    end
+
+    if type(Config.UseHybridHop) ~= "boolean" then
+        Config.UseHybridHop = true
+    end
+
+    if type(Config.PreferServerBrowser) ~= "boolean" then
+        Config.PreferServerBrowser = true
+    end
+
+    if not isFiniteNumber(Config.BrowserMaxPagesPerFetch) then
+        Config.BrowserMaxPagesPerFetch = 3
+    else
+        Config.BrowserMaxPagesPerFetch = math.max(1, math.min(20, math.floor(Config.BrowserMaxPagesPerFetch)))
+    end
+
+    if not isFiniteNumber(Config.BrowserTotalPages) then
+        Config.BrowserTotalPages = 100
+    else
+        Config.BrowserTotalPages = math.max(10, math.min(200, math.floor(Config.BrowserTotalPages)))
+    end
+
+    if not isFiniteNumber(Config.BrowserCooldownSeconds) then
+        Config.BrowserCooldownSeconds = 180
+    else
+        Config.BrowserCooldownSeconds = math.max(30, math.min(900, math.floor(Config.BrowserCooldownSeconds)))
+    end
+
+    if not isFiniteNumber(Config.FastScanDelay) or Config.FastScanDelay < 0 then
+        Config.FastScanDelay = 0.8
+    else
+        Config.FastScanDelay = math.min(10, Config.FastScanDelay)
+    end
+
+    if not isFiniteNumber(Config.EmptyServerHopDelay) or Config.EmptyServerHopDelay < 0 then
+        Config.EmptyServerHopDelay = 0.1
+    else
+        Config.EmptyServerHopDelay = math.min(30, Config.EmptyServerHopDelay)
+    end
+
+    if type(Config.AutoStoreFruit) ~= "boolean" then
+        Config.AutoStoreFruit = true
+    end
+
+    if not isFiniteNumber(Config.MaxStoreRetries) then
+        Config.MaxStoreRetries = 2
+    else
+        Config.MaxStoreRetries = math.max(1, math.min(5, math.floor(Config.MaxStoreRetries)))
+    end
+
+    if not isFiniteNumber(Config.StoreRetryDelay) or Config.StoreRetryDelay < 0.05 then
+        Config.StoreRetryDelay = 0.3
+    else
+        Config.StoreRetryDelay = math.min(3, Config.StoreRetryDelay)
+    end
+
+    if type(Config.SkipFullFruit) ~= "boolean" then
+        Config.SkipFullFruit = true
+    end
+
+    if Config.FullStorageAction ~= "Hop" and Config.FullStorageAction ~= "Stop" then
+        Config.FullStorageAction = "Hop"
     end
 
     if not isFiniteNumber(Config.HopCacheTTLSeconds) or Config.HopCacheTTLSeconds < 60 then
@@ -1201,12 +1344,14 @@ function Utils.LoadConfig(Config, fileName)
 
     local targetFile = Utils.ResolveDataFile(rawName)
     local loaded = false
+    local loadedVersion = 0
     local okCheck, exists = safeIsFile(targetFile)
     if okCheck and exists then
         pcall(function()
             local content = readfile(targetFile)
             local data = Utils.JsonDecode(content)
             if type(data) == "table" then
+                loadedVersion = tonumber(data.ConfigVersion) or 0
                 for _, k in ipairs(CONFIG_KEYS) do
                     local val = data[k]
                     if val ~= nil and type(val) == type(Config[k]) then
@@ -1220,7 +1365,50 @@ function Utils.LoadConfig(Config, fileName)
         end)
     end
 
+    local needsUpgradeSave = false
+    if loaded and loadedVersion < 25 then
+        -- One-time upgrade from legacy (< v2.5) aggressive hopper settings that trigger HTTP 429
+        Config.ServerSortOrder = "Asc"
+        Config.HopMaxPages = math.min(tonumber(Config.HopMaxPages) or 2, 2)
+        Config.ServerPoolTTLSeconds = math.max(tonumber(Config.ServerPoolTTLSeconds) or 180, 180)
+        Config.HopDelay = math.max(tonumber(Config.HopDelay) or 12, 12)
+        Config.MinServerPlayers = math.min(tonumber(Config.MinServerPlayers) or 2, 2)
+        Config.MaxServerPlayers = math.max(tonumber(Config.MaxServerPlayers) or 11, 11)
+        Config.FallbackRandomTeleport = true
+        Config.DirectRandomHop = false
+        needsUpgradeSave = true
+        print("[DeltaBlox] Upgraded hopper config -> v2.5 (anti-429 + random fallback).")
+    end
+    if loaded and loadedVersion < 26 then
+        -- One-time upgrade to v2.6 (hybrid __ServerBrowser + fast empty-server hop + skip full fruit)
+        if type(Config.UseHybridHop) ~= "boolean" then Config.UseHybridHop = true end
+        if type(Config.PreferServerBrowser) ~= "boolean" then Config.PreferServerBrowser = true end
+        if not isFiniteNumber(Config.FastScanDelay) then Config.FastScanDelay = 0.8 end
+        if not isFiniteNumber(Config.EmptyServerHopDelay) then Config.EmptyServerHopDelay = 0.1 end
+        if type(Config.AutoStoreFruit) ~= "boolean" then Config.AutoStoreFruit = true end
+        if type(Config.SkipFullFruit) ~= "boolean" then Config.SkipFullFruit = true end
+        if Config.FullStorageAction ~= "Hop" and Config.FullStorageAction ~= "Stop" then
+            Config.FullStorageAction = "Hop"
+        end
+        Config.ConfigVersion = 26
+        needsUpgradeSave = true
+        print("[DeltaBlox] Upgraded hopper config -> v2.6 (hybrid + fast empty hop + skip full fruit).")
+    end
+    if loaded and loadedVersion < CONFIG_SCHEMA_VERSION then
+        -- One-time upgrade to v2.6.1 (0% HTTP 429 default + faster lock/scan/hop timings)
+        Config.UseGamesApiFallback = false
+        Config.BrowserMaxPagesPerFetch = math.min(tonumber(Config.BrowserMaxPagesPerFetch) or 3, 3)
+        Config.FastScanDelay = math.min(tonumber(Config.FastScanDelay) or 0.8, 0.8)
+        Config.EmptyServerHopDelay = math.min(tonumber(Config.EmptyServerHopDelay) or 0.1, 0.1)
+        Config.ConfigVersion = CONFIG_SCHEMA_VERSION
+        needsUpgradeSave = true
+        print("[DeltaBlox] Upgraded hopper config -> v2.6.1 (zero-429 default + fast hop).")
+    end
+
     Utils.SanitizeConfig(Config)
+    if needsUpgradeSave and type(writefile) == "function" then
+        Utils.SaveConfig(Config, rawName)
+    end
     return loaded
 end
 
@@ -1282,7 +1470,7 @@ end)()
 local Config = (function()
 -- src/config.lua
 --[[
-    Blox Fruits Server Finder - User Configuration (v2.4 Patched)
+    Blox Fruits Server Finder - User Configuration (v2.6.1 Hybrid Zero-429 Fast-Hop)
     Edit directly or toggle in real-time via the UI.
     Settings are persisted inside executor workspace folder:
       DeltaBloxFruits/DeltaBlox_Config.json
@@ -1291,6 +1479,9 @@ local Config = (function()
 ]]
 
 local Config = {
+    -- Internal Config Schema Version (triggers one-time v2.6.1 zero-429/fast-hop upgrade from < 27)
+    ConfigVersion = 27,
+
     -- Discord Webhook Settings
     WebhookURL = "",
     WebhookEnabled = false,
@@ -1320,17 +1511,36 @@ local Config = {
     UseRemoteCheck = false,
     RemoteTimeoutSeconds = 3,   -- Prevent hanging InvokeServer from freezing scan/AutoHop (1..10s)
 
-    -- Server Hopper Settings (v2.4 Error 773 Fix)
+    -- Server Hopper Settings (v2.5 Anti-429 + Random Matchmaking Fallback)
     AutoHop = false,
-    HopDelay = 8,               -- Seconds to wait before hopping (supports fractional/0)
-    MaxServerPlayers = 10,      -- Leaves buffer slots on 12-player servers (capped at maxPlayers - 1)
-    MinServerPlayers = 4,       -- Skips low/closing servers more likely to throw Error 773
-    ServerSortOrder = "Desc",   -- "Desc" (active public servers first) or "Asc" (low-pop first)
-    ExcludeFullGames = true,    -- Sends excludeFullGames=true to Roblox Games v1 API
-    HopMaxPages = 7,            -- Games v1 pagination cap (~700 servers at limit=100)
-    ServerPoolTTLSeconds = 30,  -- Shorter TTL keeps server list fresh to reduce stale 773 errors
-    HopCacheTTLSeconds = 1800,  -- Expire visited JobId cache entries after 30 minutes
-    RestrictedTTLSeconds = 600, -- Blacklist JobIds returning Error 773 / Unauthorized for 10 min
+    HopDelay = 12,               -- Seconds to wait before hopping (supports fractional/0)
+    MaxServerPlayers = 11,       -- Capped at maxPlayers - 1 so full servers are still excluded
+    MinServerPlayers = 2,        -- Avoids empty page spam while skipping 0-player servers
+    ServerSortOrder = "Asc",     -- "Asc" (open servers on page 1) or "Desc" (high-pop first)
+    ExcludeFullGames = true,     -- Sends excludeFullGames=true to Roblox Games v1 API
+    HopMaxPages = 2,             -- Max API pages per refresh (prevents HTTP 429 burst)
+    ServerPoolTTLSeconds = 180,  -- Reuse cached servers across hops for 3 min (1 API call -> up to 60 hops)
+    HopCacheTTLSeconds = 1800,   -- Expire visited JobId cache entries after 30 minutes
+    RestrictedTTLSeconds = 600,  -- Blacklist JobIds returning Error 773 / Unauthorized for 10 min
+    FallbackRandomTeleport = true, -- If API returns HTTP 429/error, hop via TeleportService:Teleport()
+    DirectRandomHop = false,     -- true = always skip __ServerBrowser/API and use Roblox matchmaking
+    UseGamesApiFallback = false, -- false = never hit games.roblox.com (0% HTTP 429); true = optional fallback
+
+    -- Hybrid Hopper & Fast Empty-Server Hop (v2.6.1)
+    UseHybridHop = true,         -- true = try __ServerBrowser first, then random matchmaking (API only if enabled)
+    PreferServerBrowser = true,  -- Primary source: ReplicatedStorage.__ServerBrowser (0 HTTP requests)
+    BrowserMaxPagesPerFetch = 3, -- Pages to inspect per refresh from __ServerBrowser (stops early on match)
+    BrowserTotalPages = 100,     -- Rolling page range for __ServerBrowser (1..100)
+    BrowserCooldownSeconds = 180,-- Disable __ServerBrowser temporarily if missing/erroring
+    FastScanDelay = 0.8,         -- Short settle delay after join before first scan
+    EmptyServerHopDelay = 0.1,   -- Fast hop delay when server has no target / all fruits handled
+
+    -- Auto-Store & Full Storage Handling (v2.6)
+    AutoStoreFruit = true,       -- Try CommF_ StoreFruit after AutoTeleport picks up a fruit tool
+    MaxStoreRetries = 2,         -- Max StoreFruit retry attempts before treating storage as full
+    StoreRetryDelay = 0.3,       -- Seconds between StoreFruit attempts
+    SkipFullFruit = true,        -- Skip full fruits (never drop) and continue/hop immediately
+    FullStorageAction = "Hop",   -- "Hop" (skip & continue hopping) or "Stop" (halt AutoHop)
 
     -- Alert / Behavior Settings
     AutoStayOnFind = true,
@@ -2057,21 +2267,26 @@ end)()
 local Hop = (function()
 -- src/modules/hop.lua
 --[[
-    Blox Fruits Server Hopper Module (v2.4 Patched)
-    - Error 773 fix: TeleportInitFailed classification (Unauthorized/773/Flooded/IsTeleporting/GameFull/etc.)
-    - Restricted JobId blacklist (10 min TTL) preserved across cache wrap-arounds
-    - Single-owner AutoHop loop (no competing retryThread) + isTeleporting lock (12s timeout)
-    - Active fail listener on manual HopOnce too + debounced notifications (6s min interval)
-    - Folder-isolated DeltaBloxFruits/DeltaBlox_HopCache.json via Utils.ResolveDataFile
-      (auto-migrates/destroys stray root DeltaBlox_HopCache.json)
-    - Default Desc sort (active public servers first), Min=4/Max=10, 30s pool TTL, 429 backoff
-    - Saves Config.AutoHop = false to DeltaBloxFruits/DeltaBlox_Config.json when AutoStayOnFind triggers
-    - Note: queue_on_teleport intentionally omitted (handled via Delta Auto Execute)
+    Blox Fruits Server Hopper Module (v2.6.1 Hybrid Zero-429 Fast-Hop)
+    - Fixes stuck HTTP 429 loops on Delta Mobile / shared Wi-Fi / ISP CGNAT IPs:
+      1. Persistent DeltaBlox_HopCache.json v2 (saves visited, Error 773 restricted
+         blacklist, remaining serverPool, and active HTTP 429 cooldown across hops).
+      2. Two-tier candidate selection from each single API page (preferred range on
+         top + all other valid non-full servers as backup, 0 extra HTTP requests).
+      3. Exponential 429 backoff (max(Retry-After, 10s -> 20s -> 40s -> 60s)),
+         max 2 pages/fetch (default Asc), 2.5s inter-page delay, 180s pool TTL.
+      4. Automatic fallback to TeleportService:Teleport(placeId, player) when API
+         returns HTTP 429, network error, or empty pool (zero HTTP calls).
+      5. Optional DirectRandomHop mode to skip games.roblox.com API completely.
+    - Error 773 fix preserved: TeleportInitFailed classification, 10m restrictedJobIds
+      blacklist persisted across hops, isTeleporting lock (6s), single-owner AutoHop loop.
+    - Note: queue_on_teleport intentionally omitted (handled via Delta Auto Execute).
 ]]
 
 local TeleportService = game:GetService("TeleportService")
 local Players = game:GetService("Players")
 local HttpService = game:GetService("HttpService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Hop = {}
 local isHoppingActive = false
@@ -2084,20 +2299,25 @@ local restrictedJobIds = {}
 local historyLoaded = false
 local historyFileName = "DeltaBlox_HopCache.json"
 local MAX_CACHE_ENTRIES = 500
-local TELEPORT_LOCK_SECONDS = 12
+local MAX_PERSISTED_POOL = 60
+local TELEPORT_LOCK_SECONDS = 6
 local NOTIFY_MIN_INTERVAL = 6
 
 local serverPool = {}
 local serverPoolUpdatedAt = 0
+local serverPoolSavedEpoch = 0
 local serverPoolMeta = ""
 local savedCursor = nil
 local savedCursorAt = 0
 local CURSOR_TTL_SECONDS = 120
 
 local rateLimitUntil = 0
+local rateLimitUntilEpoch = 0
 local nextHopAllowedAt = 0
 local consecutive429 = 0
 local lastNotifyAt = {}
+local browserPageCursor = math.random(1, 90)
+local browserDisabledUntil = 0
 
 local lastPlaceId = nil
 local lastConfig = nil
@@ -2147,12 +2367,18 @@ local function getPoolTTL(Config)
     if ttl and ttl >= 10 then
         return ttl
     end
-    return 30
+    return 180
+end
+
+local function canUseRandomFallback(Config)
+    if not Config then return true end
+    return (Config.FallbackRandomTeleport ~= false) or (Config.DirectRandomHop == true)
 end
 
 local function clearPool(resetCursor)
     table.clear(serverPool)
     serverPoolUpdatedAt = 0
+    serverPoolSavedEpoch = 0
     serverPoolMeta = ""
     if resetCursor then
         savedCursor = nil
@@ -2198,9 +2424,41 @@ local function isTeleportLocked()
     return true
 end
 
+local function buildPoolMeta(placeId, Config)
+    local sortOrder = (Config and Config.ServerSortOrder == "Desc") and "Desc" or "Asc"
+    local excludeFull = (not Config or Config.ExcludeFullGames ~= false) and "true" or "false"
+    local hybridTag = (Config and Config.UseHybridHop ~= false and Config.PreferServerBrowser ~= false) and "hybrid" or "api"
+    return table.concat({ tostring(placeId or game.PlaceId), sortOrder, excludeFull, hybridTag }, "|")
+end
+
+local function buildPersistedPoolSnapshot()
+    local snap = {}
+    local total = #serverPool
+    if total == 0 then return snap end
+    -- Take from the end so LIFO-preferred servers survive across server hops
+    local startIdx = math.max(1, total - MAX_PERSISTED_POOL + 1)
+    for i = startIdx, total do
+        local entry = serverPool[i]
+        if entry and type(entry.id) == "string" and entry.id ~= "" then
+            snap[#snap + 1] = {
+                id = entry.id,
+                playing = tonumber(entry.playing) or 0,
+                maxPlayers = tonumber(entry.maxPlayers) or 12,
+                tier = tonumber(entry.tier) or 2,
+                source = (entry.source == "browser") and "browser" or "api",
+            }
+        end
+    end
+    return snap
+end
+
 local function loadHistory(Utils, Config)
     local now = os.time()
     local ttl = getCacheTTL(Config)
+    local restrictedTTL = getRestrictedTTL(Config)
+    local poolTTL = getPoolTTL(Config)
+    local expectedMeta = buildPoolMeta(lastPlaceId or game.PlaceId, Config)
+
     if type(readfile) == "function" and type(isfile) == "function" then
         local path = getHistoryPath(Utils, true)
         local okExists, exists = pcall(isfile, path)
@@ -2208,7 +2466,55 @@ local function loadHistory(Utils, Config)
             pcall(function()
                 local content = readfile(path)
                 local data = Utils.JsonDecode(content)
-                if type(data) == "table" then
+                if type(data) ~= "table" then return end
+
+                if data.version == 2 or type(data.visited) == "table" then
+                    if type(data.visited) == "table" then
+                        for k, v in pairs(data.visited) do
+                            if type(k) == "string" and type(v) == "number" and (now - v) <= ttl then
+                                visitedServers[k] = v
+                            end
+                        end
+                    end
+                    if type(data.restricted) == "table" then
+                        for k, v in pairs(data.restricted) do
+                            if type(k) == "string" and type(v) == "number" and (now - v) <= restrictedTTL then
+                                restrictedJobIds[k] = v
+                            end
+                        end
+                    end
+                    if type(data.rateLimitUntilEpoch) == "number" and data.rateLimitUntilEpoch > now then
+                        local rem = math.min(120, data.rateLimitUntilEpoch - now)
+                        rateLimitUntilEpoch = now + rem
+                        rateLimitUntil = math.max(rateLimitUntil, os.clock() + rem)
+                    end
+                    local savedAt = tonumber(data.poolSavedAt) or 0
+                    if type(data.pool) == "table"
+                        and data.poolMeta == expectedMeta
+                        and savedAt > 0
+                        and (now - savedAt) <= poolTTL then
+                        table.clear(serverPool)
+                        for _, entry in ipairs(data.pool) do
+                            if type(entry) == "table" and type(entry.id) == "string" and entry.id ~= "" then
+                                if entry.id ~= game.JobId and not visitedServers[entry.id] and not restrictedJobIds[entry.id] then
+                                    serverPool[#serverPool + 1] = {
+                                        id = entry.id,
+                                        playing = tonumber(entry.playing) or 0,
+                                        maxPlayers = tonumber(entry.maxPlayers) or 12,
+                                        tier = tonumber(entry.tier) or 2,
+                                        source = (entry.source == "browser") and "browser" or "api",
+                                    }
+                                end
+                            end
+                        end
+                        if #serverPool > 0 then
+                            serverPoolMeta = expectedMeta
+                            serverPoolSavedEpoch = savedAt
+                            serverPoolUpdatedAt = os.clock() - math.max(0, now - savedAt)
+                        end
+                    end
+                else
+                    -- Legacy v2.4 flat map { [jobId] = timestamp }
                     for k, v in pairs(data) do
                         if type(k) == "string" and type(v) == "number" and (now - v) <= ttl then
                             visitedServers[k] = v
@@ -2218,8 +2524,9 @@ local function loadHistory(Utils, Config)
             end)
         end
     end
+
     pruneVisited(ttl)
-    pruneRestricted(getRestrictedTTL(Config))
+    pruneRestricted(restrictedTTL)
     if game.JobId and game.JobId ~= "" then
         visitedServers[game.JobId] = now
     end
@@ -2235,8 +2542,17 @@ end
 local function saveHistory(Utils)
     if type(writefile) == "function" and Utils then
         local path = getHistoryPath(Utils, false)
+        local payload = {
+            version = 2,
+            visited = visitedServers,
+            restricted = restrictedJobIds,
+            pool = buildPersistedPoolSnapshot(),
+            poolMeta = serverPoolMeta,
+            poolSavedAt = serverPoolSavedEpoch,
+            rateLimitUntilEpoch = rateLimitUntilEpoch,
+        }
         local ok = pcall(function()
-            writefile(path, Utils.JsonEncode(visitedServers))
+            writefile(path, Utils.JsonEncode(payload))
         end)
         -- Clean up any stray root duplicate after successful folder write
         if ok and path ~= historyFileName and type(isfile) == "function" and type(delfile) == "function" then
@@ -2269,7 +2585,7 @@ local function extractRetryAfter(headers)
         if string.lower(tostring(k)) == "retry-after" then
             local sec = tonumber(v)
             if sec and sec > 0 then
-                return math.max(5, math.min(30, math.ceil(sec)))
+                return math.max(5, math.min(60, math.ceil(sec)))
             end
         end
     end
@@ -2281,14 +2597,6 @@ local function shuffleList(list)
         local j = math.random(1, i)
         list[i], list[j] = list[j], list[i]
     end
-end
-
-local function buildPoolMeta(placeId, Config)
-    local sortOrder = (Config and Config.ServerSortOrder == "Asc") and "Asc" or "Desc"
-    local excludeFull = (not Config or Config.ExcludeFullGames ~= false) and "true" or "false"
-    local reqMax = tonumber(Config and Config.MaxServerPlayers) or 10
-    local reqMin = tonumber(Config and Config.MinServerPlayers) or 4
-    return table.concat({ tostring(placeId), sortOrder, tostring(reqMin), tostring(reqMax), excludeFull }, "|")
 end
 
 local function popFromPool(Config, currentMeta)
@@ -2368,6 +2676,7 @@ function Hop.GetStatus()
         PoolCount = #serverPool,
         RestrictedCount = restrictedCount,
         VisitedCount = visitedCount,
+        RateLimitLeft = math.max(0, math.ceil(rateLimitUntil - os.clock())),
         HistoryPath = getHistoryPath(lastUtils, false),
     }
 end
@@ -2377,8 +2686,10 @@ function Hop.ClearCache(Utils)
     table.clear(restrictedJobIds)
     clearPool(true)
     rateLimitUntil = 0
+    rateLimitUntilEpoch = 0
     nextHopAllowedAt = 0
     consecutive429 = 0
+    browserDisabledUntil = 0
     if game.JobId and game.JobId ~= "" then
         visitedServers[game.JobId] = os.time()
     end
@@ -2404,7 +2715,7 @@ function Hop.ClearCache(Utils)
 end
 
 local function fetchServerList(placeId, Config, Utils, cursor)
-    local sortOrder = (Config and Config.ServerSortOrder == "Asc") and "Asc" or "Desc"
+    local sortOrder = (Config and Config.ServerSortOrder == "Desc") and "Desc" or "Asc"
     local excludeFull = (not Config or Config.ExcludeFullGames ~= false) and "true" or "false"
 
     local url = string.format(
@@ -2445,15 +2756,134 @@ local function fetchServerList(placeId, Config, Utils, cursor)
     return data, nil, status, nil
 end
 
+local function getServerBrowserRemote()
+    local remote = ReplicatedStorage:FindFirstChild("__ServerBrowser")
+    if remote and remote:IsA("RemoteFunction") then
+        return remote
+    end
+    if remote then
+        local ok, isFn = pcall(function() return type(remote.InvokeServer) == "function" end)
+        if ok and isFn then return remote end
+    end
+    return nil
+end
+
+local function fetchFromServerBrowser(placeId, Config, Utils, currentMeta)
+    if os.clock() < browserDisabledUntil then
+        return nil, "Browser cooldown"
+    end
+
+    local browser = getServerBrowserRemote()
+    if not browser then
+        local cd = (Config and tonumber(Config.BrowserCooldownSeconds)) or 180
+        browserDisabledUntil = os.clock() + cd
+        return nil, "__ServerBrowser unavailable"
+    end
+
+    local reqMax = (Config and tonumber(Config.MaxServerPlayers)) or 11
+    local reqMin = (Config and tonumber(Config.MinServerPlayers)) or 2
+    local maxPages = math.max(1, math.min(20, math.floor((Config and tonumber(Config.BrowserMaxPagesPerFetch)) or 3)))
+    local totalPages = math.max(10, math.min(200, math.floor((Config and tonumber(Config.BrowserTotalPages)) or 100)))
+
+    local preferred = {}
+    local fallback = {}
+    local seen = {}
+    local anyTable = false
+
+    for _ = 1, maxPages do
+        local page = browserPageCursor
+        browserPageCursor = (page % totalPages) + 1
+
+        local ok, result = pcall(function()
+            return browser:InvokeServer(page)
+        end)
+
+        if ok and type(result) == "table" then
+            anyTable = true
+            for srvId, info in pairs(result) do
+                if type(srvId) == "string" and srvId ~= "" and srvId ~= game.JobId
+                    and not visitedServers[srvId]
+                    and not restrictedJobIds[srvId]
+                    and not seen[srvId] then
+                    local playing = 0
+                    local maxCap = 12
+                    if type(info) == "table" then
+                        playing = tonumber(info.Count or info.playing or info.Players or info.playerCount) or 0
+                        maxCap = tonumber(info.MaxPlayers or info.maxPlayers) or 12
+                    end
+                    local allowedMax = math.min(reqMax, maxCap - 1)
+                    if playing >= 1 and playing < maxCap then
+                        seen[srvId] = true
+                        local entry = {
+                            id = srvId,
+                            playing = playing,
+                            maxPlayers = maxCap,
+                            tier = (playing >= reqMin and playing <= allowedMax) and 1 or 2,
+                            source = "browser",
+                        }
+                        if entry.tier == 1 then
+                            preferred[#preferred + 1] = entry
+                        else
+                            fallback[#fallback + 1] = entry
+                        end
+                    end
+                end
+            end
+        elseif not ok then
+            break
+        end
+
+        if #preferred >= 1 or (#preferred + #fallback) >= 10 then
+            break
+        end
+    end
+
+    if not anyTable then
+        local cd = (Config and tonumber(Config.BrowserCooldownSeconds)) or 180
+        browserDisabledUntil = os.clock() + cd
+        return nil, "__ServerBrowser error"
+    end
+
+    if #preferred > 0 or #fallback > 0 then
+        shuffleList(fallback)
+        shuffleList(preferred)
+        table.clear(serverPool)
+        for _, e in ipairs(fallback) do serverPool[#serverPool + 1] = e end
+        for _, e in ipairs(preferred) do serverPool[#serverPool + 1] = e end
+        serverPoolUpdatedAt = os.clock()
+        serverPoolSavedEpoch = os.time()
+        serverPoolMeta = currentMeta
+        local chosen = table.remove(serverPool)
+        saveHistory(Utils)
+        return chosen.id, chosen
+    end
+
+    return nil, "No browser server matched"
+end
+
 function Hop.FindNextServer(placeId, Config, Utils)
+    lastPlaceId = placeId or lastPlaceId or game.PlaceId
     ensureHistoryLoaded(Utils, Config)
     pruneVisited(getCacheTTL(Config))
     pruneRestricted(getRestrictedTTL(Config))
 
-    local currentMeta = buildPoolMeta(placeId, Config)
+    local currentMeta = buildPoolMeta(lastPlaceId, Config)
     local pooledId, pooledSrv = popFromPool(Config, currentMeta)
     if pooledId then
         return pooledId, pooledSrv
+    end
+
+    -- 1. Hybrid Primary: Blox Fruits internal __ServerBrowser (0 HTTP requests)
+    if Config and Config.UseHybridHop ~= false and Config.PreferServerBrowser ~= false then
+        local browserId, browserSrv = fetchFromServerBrowser(lastPlaceId, Config, Utils, currentMeta)
+        if browserId then
+            return browserId, browserSrv
+        end
+    end
+
+    -- 2. Optional Games V1 API fallback (disabled by default -> 0% HTTP 429)
+    if not (Config and Config.UseGamesApiFallback == true) then
+        return nil, "Browser unavailable - random hop"
     end
 
     local cooldownLeft = rateLimitUntil - os.clock()
@@ -2461,9 +2891,9 @@ function Hop.FindNextServer(placeId, Config, Utils)
         return nil, string.format("Rate limited (cooldown %ds)", math.ceil(cooldownLeft))
     end
 
-    local reqMax = tonumber(Config.MaxServerPlayers) or 10
-    local reqMin = tonumber(Config.MinServerPlayers) or 4
-    local maxAttempts = math.max(1, math.min(7, math.floor(tonumber(Config.HopMaxPages) or 7)))
+    local reqMax = tonumber(Config.MaxServerPlayers) or 11
+    local reqMin = tonumber(Config.MinServerPlayers) or 2
+    local maxAttempts = math.max(1, math.min(5, math.floor(tonumber(Config.HopMaxPages) or 2)))
     local attempts = 0
     local non429Errors = 0
     local wrappedAround = false
@@ -2477,32 +2907,27 @@ function Hop.FindNextServer(placeId, Config, Utils)
             savedCursor = nil
         end
 
-        local serverData, errMsg, status, retryAfter = fetchServerList(placeId, Config, Utils, cursor)
+        local serverData, errMsg, status, retryAfter = fetchServerList(lastPlaceId, Config, Utils, cursor)
         if not serverData then
             if status == 429 then
                 consecutive429 = consecutive429 + 1
-                local waitSec = retryAfter
-                if not waitSec then
-                    if consecutive429 == 1 then
-                        waitSec = 6
-                    elseif consecutive429 == 2 then
-                        waitSec = 12
-                    else
-                        waitSec = 20
-                    end
-                end
+                local expBackoff = math.min(60, 10 * (2 ^ math.max(0, consecutive429 - 1)))
+                local waitSec = math.max(retryAfter or 0, expBackoff)
                 rateLimitUntil = os.clock() + waitSec
+                rateLimitUntilEpoch = os.time() + waitSec
+                saveHistory(Utils)
                 return nil, string.format("Rate limited (HTTP 429) - wait %ds", math.ceil(waitSec))
             end
 
             non429Errors = non429Errors + 1
-            if non429Errors >= 2 then
+            if non429Errors >= 2 or attempts >= maxAttempts then
                 return nil, errMsg or "Network error fetching server list"
             end
-            smartWait(1.5)
+            smartWait(2.0)
         else
             consecutive429 = 0
             rateLimitUntil = 0
+            rateLimitUntilEpoch = 0
             non429Errors = 0
 
             local nextCursor = serverData.nextPageCursor
@@ -2514,7 +2939,9 @@ function Hop.FindNextServer(placeId, Config, Utils)
                 savedCursorAt = 0
             end
 
-            local candidates = {}
+            -- Two-tier extraction from the SAME single page (0 extra HTTP calls)
+            local preferred = {}
+            local fallback = {}
             local seen = {}
             for _, srv in ipairs(serverData.data) do
                 local srvId = srv.id
@@ -2525,24 +2952,45 @@ function Hop.FindNextServer(placeId, Config, Utils)
                 if srvId and srvId ~= "" and srvId ~= game.JobId
                     and not visitedServers[srvId]
                     and not restrictedJobIds[srvId]
-                    and not seen[srvId] then
-                    if playing >= reqMin and playing <= allowedMax and playing < maxCap then
-                        seen[srvId] = true
-                        candidates[#candidates + 1] = {
+                    and not seen[srvId]
+                    and playing >= 1 and playing < maxCap then
+                    seen[srvId] = true
+                    if playing >= reqMin and playing <= allowedMax then
+                        preferred[#preferred + 1] = {
                             id = srvId,
                             playing = playing,
                             maxPlayers = maxCap,
+                            tier = 1,
+                            source = "api",
+                        }
+                    else
+                        fallback[#fallback + 1] = {
+                            id = srvId,
+                            playing = playing,
+                            maxPlayers = maxCap,
+                            tier = 2,
+                            source = "api",
                         }
                     end
                 end
             end
 
-            if #candidates > 0 then
-                shuffleList(candidates)
-                serverPool = candidates
+            if #preferred > 0 or #fallback > 0 then
+                shuffleList(fallback)
+                shuffleList(preferred)
+                table.clear(serverPool)
+                -- Put fallback first, then preferred on top (table.remove pops LIFO)
+                for _, e in ipairs(fallback) do
+                    serverPool[#serverPool + 1] = e
+                end
+                for _, e in ipairs(preferred) do
+                    serverPool[#serverPool + 1] = e
+                end
                 serverPoolUpdatedAt = os.clock()
+                serverPoolSavedEpoch = os.time()
                 serverPoolMeta = currentMeta
                 local chosen = table.remove(serverPool)
+                saveHistory(Utils)
                 return chosen.id, chosen
             end
 
@@ -2556,12 +3004,14 @@ function Hop.FindNextServer(placeId, Config, Utils)
                         visitedServers[game.JobId] = os.time()
                     end
                     saveHistory(Utils)
-                    smartWait(1.2)
+                    if attempts < maxAttempts then
+                        smartWait(2.5)
+                    end
                 else
                     break
                 end
-            else
-                smartWait(1.2)
+            elseif attempts < maxAttempts then
+                smartWait(2.5)
             end
         end
     end
@@ -2589,9 +3039,11 @@ local function ensureFailListener()
                 restrictedJobIds[badId] = nowEpoch
                 visitedServers[badId] = nowEpoch
                 saveHistory(lastUtils)
+                notify(lastUtils, "tp_773", "Delta Hopper", "Server restricted (Error 773) - blacklisted & skipping.", 4)
+            else
+                notify(lastUtils, "tp_773_rand", "Delta Hopper", "Random hop blocked (Error 773) - retrying.", 4)
             end
             nextHopAllowedAt = math.max(nextHopAllowedAt, nowClock + 2)
-            notify(lastUtils, "tp_773", "Delta Hopper", "Server restricted (Error 773) - blacklisted & skipping.", 4)
         elseif kind == "flooded" then
             nextHopAllowedAt = math.max(nextHopAllowedAt, nowClock + 15)
             notify(lastUtils, "tp_flood", "Delta Hopper", "Teleport flooded - cooling down 15s.", 5)
@@ -2611,13 +3063,14 @@ local function ensureFailListener()
     end)
 end
 
-function Hop.TeleportToJobId(placeId, targetJobId, Utils)
+function Hop.TeleportToJobId(placeId, targetJobId, Utils, source)
+    local targetPlaceId = tonumber(placeId) or game.PlaceId
     local player = Players.LocalPlayer
     if not player then return false, "Missing LocalPlayer" end
     if isTeleportLocked() then return false, "Teleport already in progress" end
 
     ensureFailListener()
-    lastPlaceId = placeId or lastPlaceId or game.PlaceId
+    lastPlaceId = targetPlaceId
     lastUtils = Utils or lastUtils
 
     isTeleporting = true
@@ -2626,12 +3079,28 @@ function Hop.TeleportToJobId(placeId, targetJobId, Utils)
 
     visitedServers[targetJobId] = os.time()
     pruneVisited(getCacheTTL(lastConfig))
+    pruneRestricted(getRestrictedTTL(lastConfig))
     saveHistory(lastUtils)
 
-    notify(lastUtils, "tp_go", "Delta Hopper", "Switching to server: " .. string.sub(tostring(targetJobId), 1, 8) .. "...", 4)
+    local viaBrowser = (source == "browser")
+    local label = viaBrowser and "Browser hop: " or "Switching to server: "
+    notify(lastUtils, "tp_go", "Delta Hopper", label .. string.sub(tostring(targetJobId), 1, 8) .. "...", 4)
+
+    if viaBrowser then
+        local browser = getServerBrowserRemote()
+        if browser then
+            local okBrowser, resBrowser = pcall(function()
+                return browser:InvokeServer("teleport", targetJobId)
+            end)
+            if okBrowser and resBrowser ~= false then
+                return true
+            end
+            warn("[DeltaHopper] __ServerBrowser teleport rejected; falling back to TeleportToPlaceInstance.")
+        end
+    end
 
     local success, err = pcall(function()
-        TeleportService:TeleportToPlaceInstance(placeId, targetJobId, player)
+        TeleportService:TeleportToPlaceInstance(targetPlaceId, targetJobId, player)
     end)
 
     if not success then
@@ -2643,8 +3112,56 @@ function Hop.TeleportToJobId(placeId, targetJobId, Utils)
     return true
 end
 
+function Hop.TeleportToRandomServer(placeId, Utils, reason)
+    local targetPlaceId = tonumber(placeId) or game.PlaceId
+    local player = Players.LocalPlayer
+    if not player then return false, "Missing LocalPlayer" end
+    if isTeleportLocked() then return false, "Teleport already in progress" end
+
+    ensureFailListener()
+    lastPlaceId = targetPlaceId
+    lastUtils = Utils or lastUtils
+
+    isTeleporting = true
+    teleportStartedAt = os.clock()
+    -- nil so TeleportInitFailed won't blacklist an unknown random JobId
+    lastAttemptedJobId = nil
+
+    if game.JobId and game.JobId ~= "" then
+        visitedServers[game.JobId] = os.time()
+    end
+    pruneVisited(getCacheTTL(lastConfig))
+    pruneRestricted(getRestrictedTTL(lastConfig))
+    saveHistory(lastUtils)
+
+    local reasonStr = tostring(reason or "")
+    local msg
+    if reasonStr == "direct" then
+        msg = "Direct random hop (Roblox matchmaking)..."
+    elseif reasonStr:find("429", 1, true) or reasonStr:lower():find("rate limit", 1, true) then
+        msg = "API 429 - hopping via Roblox matchmaking..."
+    elseif reasonStr:lower():find("browser", 1, true) then
+        msg = "Browser skipped - hopping via Roblox matchmaking..."
+    else
+        msg = "Fallback: hopping via Roblox matchmaking..."
+    end
+    notify(lastUtils, "tp_random", "Delta Hopper", msg, 4)
+
+    local success, err = pcall(function()
+        TeleportService:Teleport(targetPlaceId, player)
+    end)
+
+    if not success then
+        isTeleporting = false
+        lastAttemptedJobId = nil
+        warn("[DeltaHopper] Random teleport exception: " .. tostring(err))
+        return false, err
+    end
+    return true
+end
+
 function Hop.HopOnce(placeId, Config, Utils)
-    lastPlaceId = placeId or game.PlaceId
+    lastPlaceId = tonumber(placeId) or game.PlaceId
     lastConfig = Config or lastConfig
     lastUtils = Utils or lastUtils
 
@@ -2652,6 +3169,7 @@ function Hop.HopOnce(placeId, Config, Utils)
         return false, "Missing Config or Utils"
     end
 
+    ensureHistoryLoaded(lastUtils, lastConfig)
     ensureFailListener()
     if isTeleportLocked() then
         return false, "Teleport already in progress"
@@ -2663,9 +3181,19 @@ function Hop.HopOnce(placeId, Config, Utils)
         return false, string.format("Cooldown %ds", math.ceil(waitLeft))
     end
 
-    local targetId, errMsg = Hop.FindNextServer(lastPlaceId, lastConfig, lastUtils)
+    if lastConfig.DirectRandomHop == true then
+        return Hop.TeleportToRandomServer(lastPlaceId, lastUtils, "direct")
+    end
+
+    local targetId, srvOrErr = Hop.FindNextServer(lastPlaceId, lastConfig, lastUtils)
     if targetId then
-        return Hop.TeleportToJobId(lastPlaceId, targetId, lastUtils)
+        local source = (type(srvOrErr) == "table") and srvOrErr.source or "api"
+        return Hop.TeleportToJobId(lastPlaceId, targetId, lastUtils, source)
+    end
+    local errMsg = srvOrErr
+
+    if lastConfig.FallbackRandomTeleport ~= false then
+        return Hop.TeleportToRandomServer(lastPlaceId, lastUtils, errMsg)
     end
 
     notify(lastUtils, "hop_err", "Delta Hopper", tostring(errMsg or "No available server found."), 4)
@@ -2675,14 +3203,25 @@ end
 function Hop.StartAutoHop(placeId, Config, Utils, scanCallback, onStopCallback)
     if isHoppingActive then return end
     isHoppingActive = true
-    lastPlaceId = placeId or game.PlaceId
+    lastPlaceId = tonumber(placeId) or game.PlaceId
     lastConfig = Config
     lastUtils = Utils
-    loadHistory(Utils, Config)
+    ensureHistoryLoaded(Utils, Config)
     ensureFailListener()
 
     currentHopThread = task.spawn(function()
+        local isFirstScan = true
         while isHoppingActive do
+            if isFirstScan then
+                isFirstScan = false
+                local settle = tonumber(Config.FastScanDelay)
+                if settle == nil then settle = 0.8 end
+                if settle > 0 then
+                    waitInterruptible(settle)
+                    if not isHoppingActive then break end
+                end
+            end
+
             local scanResult = nil
             if scanCallback then
                 local okScan, resOrErr = pcall(scanCallback)
@@ -2694,6 +3233,19 @@ function Hop.StartAutoHop(placeId, Config, Utils, scanCallback, onStopCallback)
             end
 
             if not isHoppingActive then break end
+
+            if scanResult and scanResult.StopReason == "full_storage" then
+                isHoppingActive = false
+                Config.AutoHop = false
+                if Utils and Utils.SaveConfig then
+                    Utils.SaveConfig(Config)
+                end
+                if onStopCallback then
+                    pcall(onStopCallback, "full_storage")
+                end
+                notify(Utils, "storage_full_stop", "Storage Full", "Auto Hop stopped (FullStorageAction=Stop).", 8)
+                break
+            end
 
             if scanResult and scanResult.HasTarget and Config.AutoStayOnFind then
                 isHoppingActive = false
@@ -2709,10 +3261,22 @@ function Hop.StartAutoHop(placeId, Config, Utils, scanCallback, onStopCallback)
                 break
             end
 
-            waitInterruptible(tonumber(Config.HopDelay) or 8)
+            local hasTarget = (scanResult and scanResult.HasTarget == true)
+            local hopWait
+            if not hasTarget then
+                local fastDelay = tonumber(Config.EmptyServerHopDelay)
+                if fastDelay == nil then fastDelay = 0.1 end
+                hopWait = fastDelay
+            else
+                hopWait = tonumber(Config.HopDelay) or 12
+            end
+            waitInterruptible(hopWait)
             if not isHoppingActive then break end
 
-            local coolLeft = math.max(nextHopAllowedAt - os.clock(), rateLimitUntil - os.clock())
+            local coolLeft = nextHopAllowedAt - os.clock()
+            if not canUseRandomFallback(Config) then
+                coolLeft = math.max(coolLeft, rateLimitUntil - os.clock())
+            end
             if coolLeft > 0 then
                 waitInterruptible(coolLeft)
                 if not isHoppingActive then break end
@@ -2723,13 +3287,16 @@ function Hop.StartAutoHop(placeId, Config, Utils, scanCallback, onStopCallback)
             else
                 local ok = Hop.HopOnce(lastPlaceId, Config, Utils)
                 if not ok then
-                    local waitSec = math.max(2, nextHopAllowedAt - os.clock(), rateLimitUntil - os.clock())
+                    local waitSec = math.max(2, nextHopAllowedAt - os.clock())
+                    if not canUseRandomFallback(Config) then
+                        waitSec = math.max(waitSec, rateLimitUntil - os.clock())
+                    end
                     waitInterruptible(waitSec)
                 else
                     -- Wait up to TELEPORT_LOCK_SECONDS; wakes early if TeleportInitFailed releases lock
                     local deadline = os.clock() + TELEPORT_LOCK_SECONDS
                     while isHoppingActive and isTeleportLocked() and os.clock() < deadline do
-                        task.wait(0.25)
+                        task.wait(0.15)
                     end
                 end
             end
@@ -3105,7 +3672,7 @@ end)()
 local UI = (function()
 -- src/modules/ui.lua
 --[[
-    Blox Fruits UI Module - Redz Hub Style (Delta Mobile v2.4 Patched)
+    Blox Fruits UI Module - Redz Hub Style (Delta Mobile v2.6.1 Patched)
     - Folder-isolated Config (DeltaBloxFruits/DeltaBlox_Config.json) + Inspect Remotes button
     - gethui() -> CoreGui -> PlayerGui safe parenting chain
     - 3-state Fruit Filter cycler (RareOnly -> MythicalOnly -> All) synced with NotifyAllFruits
@@ -3384,7 +3951,7 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
     Title.Position = UDim2.new(0, 24, 0, 0)
     Title.BackgroundTransparency = 1
     Title.Font = Enum.Font.GothamBold
-    Title.Text = "REDZ STYLE • BLOX FRUITS FINDER v2.4"
+    Title.Text = "REDZ STYLE • BLOX FRUITS FINDER v2.6.1"
     Title.TextColor3 = C_TEXT
     Title.TextSize = 12
     Title.TextTruncate = Enum.TextTruncate.AtEnd
@@ -3654,6 +4221,31 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
         saveConfig()
     end)
 
+    local _, setFallbackToggleUI = createToggle(tabHopper, "🎲 Fallback Random Hop (Anti-429)", Config.FallbackRandomTeleport ~= false, function(val)
+        Config.FallbackRandomTeleport = val
+        saveConfig()
+    end)
+
+    local _, setDirectRandomToggleUI = createToggle(tabHopper, "⚡ Direct Random Hop (Skip API)", Config.DirectRandomHop == true, function(val)
+        Config.DirectRandomHop = val
+        saveConfig()
+        if val then
+            Utils.Notify("Hopper", "Direct mode: random matchmaking only (0% 429).", 3)
+        else
+            Utils.Notify("Hopper", "Smart mode: __ServerBrowser + random fallback (0% 429).", 3)
+        end
+    end)
+
+    local _, setGamesApiToggleUI = createToggle(tabHopper, "🌐 Games V1 API Fallback (Risk 429)", Config.UseGamesApiFallback == true, function(val)
+        Config.UseGamesApiFallback = val
+        saveConfig()
+        if val then
+            Utils.Notify("Hopper", "Games V1 API fallback ON (may hit HTTP 429).", 3)
+        else
+            Utils.Notify("Hopper", "Games V1 API OFF (0% HTTP 429).", 3)
+        end
+    end)
+
     createButton(tabHopper, "⏩ Hop to Next Server", C_ACCENT, function()
         task.spawn(function()
             Hop.HopOnce(game.PlaceId, Config, Utils)
@@ -3916,6 +4508,9 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
         setHopToggleUI(Config.AutoHop)
         setStayToggleUI(Config.AutoStayOnFind)
         setAutoTpToggleUI(Config.AutoTeleport)
+        setFallbackToggleUI(Config.FallbackRandomTeleport ~= false)
+        setDirectRandomToggleUI(Config.DirectRandomHop == true)
+        setGamesApiToggleUI(Config.UseGamesApiFallback == true)
         setBossToggleUI(Config.DetectBosses)
         setRaidToggleUI(Config.DetectRaidBosses)
         setEliteToggleUI(Config.DetectEliteBosses)
@@ -4182,26 +4777,183 @@ function UI.RenderLiveResults(tabLive, scanResult, Config, Constants, Utils)
     end
 end
 
+local skippedFruitJobId = nil
+local skippedFruitKeys = {}
+
+local function normalizeFruitKey(rawName)
+    local s = string.lower(tostring(rawName or ""))
+    s = s:gsub("%s*fruit$", "")
+    s = s:gsub("%s+", "")
+    local dashPos = string.find(s, "-", 1, true)
+    if dashPos then
+        s = string.sub(s, 1, dashPos - 1)
+    end
+    return s
+end
+
+local function isFruitToolObj(inst)
+    if not inst or not inst:IsA("Tool") then return false end
+    local orig = inst:GetAttribute("OriginalName")
+    if type(orig) == "string" and orig ~= "" then return true end
+    return string.find(string.lower(tostring(inst.Name or "")), "fruit", 1, true) ~= nil
+end
+
+local function snapshotFruitTools()
+    local map = {}
+    local lp = Players.LocalPlayer
+    if not lp then return map end
+    for _, container in ipairs({ lp:FindFirstChildOfClass("Backpack"), lp.Character }) do
+        if container then
+            for _, child in ipairs(container:GetChildren()) do
+                if isFruitToolObj(child) then map[child] = true end
+            end
+        end
+    end
+    return map
+end
+
+local function findNewFruitTool(beforeMap)
+    local lp = Players.LocalPlayer
+    if not lp then return nil end
+    for _, container in ipairs({ lp:FindFirstChildOfClass("Backpack"), lp.Character }) do
+        if container then
+            for _, child in ipairs(container:GetChildren()) do
+                if isFruitToolObj(child) and not beforeMap[child] then return child end
+            end
+        end
+    end
+    return nil
+end
+
+local function isFruitToolHeld(tool)
+    local lp = Players.LocalPlayer
+    if not (lp and tool and tool.Parent) then return false end
+    return tool.Parent == lp.Character or tool.Parent == lp:FindFirstChildOfClass("Backpack")
+end
+
+local function tryStorePickedFruit(tool, Config)
+    if not (tool and tool:IsA("Tool")) then return "missing", nil end
+    local origName = tool:GetAttribute("OriginalName")
+    if type(origName) ~= "string" or origName == "" then
+        local base = tostring(tool.Name or ""):gsub("%s*Fruit$", ""):gsub("^%s+", ""):gsub("%s+$", "")
+        if base == "" then return "missing", tool.Name end
+        origName = base .. "-" .. base
+    end
+
+    local rs = game:GetService("ReplicatedStorage")
+    local remotes = rs:FindFirstChild("Remotes")
+    local commF = remotes and remotes:FindFirstChild("CommF_")
+    if not commF then return "full", origName end
+
+    local retries = math.max(1, math.floor(tonumber(Config.MaxStoreRetries) or 2))
+    local retryDelay = math.max(0.05, tonumber(Config.StoreRetryDelay) or 0.3)
+
+    for _ = 1, retries do
+        if not isFruitToolHeld(tool) then
+            return "stored", origName
+        end
+        local ok, res = pcall(function()
+            return commF:InvokeServer("StoreFruit", origName, tool)
+        end)
+        task.wait(retryDelay)
+        local char = Players.LocalPlayer and Players.LocalPlayer.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if (ok and res == true) or (hum and hum.Health > 0 and not isFruitToolHeld(tool)) then
+            return "stored", origName
+        end
+    end
+    return "full", origName
+end
+
 function UI.HandleScanResults(scanResult, Config, Constants, Utils, Notifier)
     if not scanResult then return end
 
-    local autoTeleported = false
-    for _, fruit in ipairs(scanResult.Fruits or {}) do
-        Notifier.NotifyFruit(fruit, Config, Constants, Utils)
-        if Config.AutoTeleport and not autoTeleported then
-            local livePos = resolveLiveTargetPosition(fruit.Instance, fruit.Position, Utils, false)
-            if livePos then
-                local ok = pcall(function()
-                    local char = Players.LocalPlayer.Character
-                    local hrp = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
-                    if hrp then
-                        hrp.CFrame = CFrame.new(livePos + Vector3.new(0, 3, 0))
+    local jobId = tostring(game.JobId or "")
+    if skippedFruitJobId ~= jobId then
+        skippedFruitJobId = jobId
+        table.clear(skippedFruitKeys)
+    end
+
+    local fruits = scanResult.Fruits or {}
+    local skipFull = (Config.SkipFullFruit ~= false)
+    local allHandled = (#fruits > 0)
+    local storedCount = 0
+    local skippedCount = 0
+
+    for _, fruit in ipairs(fruits) do
+        local fKey = normalizeFruitKey(fruit.OriginalName or fruit.Name or (fruit.Instance and fruit.Instance.Name))
+        local alreadySkipped = (fKey ~= "" and skippedFruitKeys[fKey] == true)
+
+        if alreadySkipped then
+            skippedCount = skippedCount + 1
+        else
+            Notifier.NotifyFruit(fruit, Config, Constants, Utils)
+            local handledThisFruit = false
+
+            if Config.AutoTeleport then
+                local livePos = resolveLiveTargetPosition(fruit.Instance, fruit.Position, Utils, false)
+                if livePos then
+                    local beforeTools = snapshotFruitTools()
+                    local ok = pcall(function()
+                        local char = Players.LocalPlayer.Character
+                        local hrp = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
+                        if hrp then
+                            hrp.CFrame = CFrame.new(livePos + Vector3.new(0, 3, 0))
+                        end
+                    end)
+                    if ok and Config.AutoStoreFruit ~= false then
+                        local picked = nil
+                        for _ = 1, 6 do
+                            task.wait(0.1)
+                            picked = findNewFruitTool(beforeTools)
+                            if picked then break end
+                        end
+                        if picked then
+                            local status, storedName = tryStorePickedFruit(picked, Config)
+                            if status == "stored" then
+                                storedCount = storedCount + 1
+                                handledThisFruit = true
+                                if Utils and Utils.Notify then
+                                    Utils.Notify("Fruit Stored", "Stored: " .. tostring(storedName), 4)
+                                end
+                            elseif status == "full" then
+                                if Config.FullStorageAction == "Stop" then
+                                    scanResult.StopReason = "full_storage"
+                                    scanResult.HasTarget = true
+                                    return
+                                elseif skipFull then
+                                    if fKey ~= "" then skippedFruitKeys[fKey] = true end
+                                    skippedCount = skippedCount + 1
+                                    handledThisFruit = true
+                                    if Utils and Utils.Notify then
+                                        Utils.Notify("Storage Full - Skip", "Skipped " .. tostring(storedName) .. " (tidak di-drop), lanjut hop.", 4)
+                                    end
+                                end
+                            end
+                        end
                     end
-                end)
-                if ok then
-                    autoTeleported = true
                 end
             end
+
+            if not handledThisFruit then
+                allHandled = false
+            end
+        end
+    end
+
+    local hasOtherTargets = (#(scanResult.Bosses or {}) > 0)
+        or (scanResult.Mirage and scanResult.Mirage.Found == true)
+        or (scanResult.FullMoon and scanResult.FullMoon.IsFullMoon == true)
+        or (scanResult.SwordDealer and scanResult.SwordDealer.Found == true)
+
+    -- Jika semua buah di server sudah berhasil di-store atau di-skip karena storage full (dan tidak ada target lain),
+    -- turunkan HasTarget agar StartAutoHop langsung hop pakai EmptyServerHopDelay (0.1s) tanpa nyangkut di AutoStayOnFind.
+    if Config.AutoTeleport and #fruits > 0 and not hasOtherTargets and allHandled and (storedCount > 0 or (skipFull and skippedCount > 0)) then
+        scanResult.HasTarget = false
+        if storedCount == 0 and skippedCount > 0 then
+            scanResult.AllFruitsSkipped = true
+        else
+            scanResult.AllFruitsHandled = true
         end
     end
 
@@ -4226,7 +4978,7 @@ return UI
 end)()
 
 -----------------------------------------------------------------------
--- SECTION 8: STARTUP & INITIALIZATION (AUTO-BUNDLED v2.4)
+-- SECTION 8: STARTUP & INITIALIZATION (AUTO-BUNDLED v2.6.1)
 -----------------------------------------------------------------------
 if Utils.SnapshotConfig and Utils.SetDefaultConfig then
     Utils.SetDefaultConfig(Utils.SnapshotConfig(Config))
@@ -4283,11 +5035,11 @@ if uiInstance then
     end
 
     if WAS_RESTART then
-        Utils.Notify("Restarted ✅", "Previous instance removed, v2.4 running.", 4)
+        Utils.Notify("Restarted ✅", "Previous instance removed, v2.6.1 running.", 4)
     else
-        Utils.Notify("Delta Blox Fruits", "Standalone bundle loaded (v2.4)!", 3)
+        Utils.Notify("Delta Blox Fruits", "Standalone bundle loaded (v2.6.1)!", 3)
     end
-    print("[DeltaBlox] Standalone bundle v2.4 ready. Storage: " .. tostring(Utils.GetDataFolder and Utils.GetDataFolder() or "DeltaBloxFruits"))
+    print("[DeltaBlox] Standalone bundle v2.6.1 ready. Storage: " .. tostring(Utils.GetDataFolder and Utils.GetDataFolder() or "DeltaBloxFruits"))
 else
     warn("[DeltaBlox] UI failed to initialize.")
 end
