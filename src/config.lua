@@ -1,7 +1,10 @@
 --[[
-    Blox Fruits Server Finder - User Configuration (v2.3 Patched)
+    Blox Fruits Server Finder - User Configuration (v2.4 Patched)
     Edit directly or toggle in real-time via the UI.
-    Settings are persisted to DeltaBlox_Config.json (Bug 3 fix).
+    Settings are persisted inside executor workspace folder:
+      DeltaBloxFruits/DeltaBlox_Config.json
+    Any duplicate root DeltaBlox_Config.json / DeltaBlox_HopCache.json is migrated
+    (if needed) and removed automatically so the copy inside DeltaBloxFruits/ is main.
 ]]
 
 local Config = {
@@ -28,19 +31,23 @@ local Config = {
 
     -- Optional Read-Only Remote Check (CommF_)
     -- Disabled by default to avoid extra remote calls / network load.
-    -- When enabled, only executes read-only "EliteHunter" "Progress" once per server (never auto-buys swords).
+    -- When enabled, ONLY executes read-only ("EliteHunter", "Progress") in Sea 3,
+    -- once per server JobId (including negative caching on nil/error/timeout), with timeout.
+    -- Never calls unverified/mutating remotes (e.g., sword dealer buy/check args).
     UseRemoteCheck = false,
+    RemoteTimeoutSeconds = 3,   -- Prevent hanging InvokeServer from freezing scan/AutoHop (1..10s)
 
-    -- Server Hopper Settings (Bug 1 & Bug 4 fix)
+    -- Server Hopper Settings (v2.4 Error 773 Fix)
     AutoHop = false,
     HopDelay = 8,               -- Seconds to wait before hopping (supports fractional/0)
-    MaxServerPlayers = 9,       -- Leaves buffer slots on 12-player servers (capped at maxPlayers - 1)
-    MinServerPlayers = 2,       -- Skips nearly-empty/closing 1-player servers
-    ServerSortOrder = "Asc",    -- "Asc" (low-pop first) or "Desc" (high-pop first)
+    MaxServerPlayers = 10,      -- Leaves buffer slots on 12-player servers (capped at maxPlayers - 1)
+    MinServerPlayers = 4,       -- Skips low/closing servers more likely to throw Error 773
+    ServerSortOrder = "Desc",   -- "Desc" (active public servers first) or "Asc" (low-pop first)
     ExcludeFullGames = true,    -- Sends excludeFullGames=true to Roblox Games v1 API
     HopMaxPages = 7,            -- Games v1 pagination cap (~700 servers at limit=100)
-    ServerPoolTTLSeconds = 45,  -- Reuse fetched candidates in memory before hitting API again
+    ServerPoolTTLSeconds = 30,  -- Shorter TTL keeps server list fresh to reduce stale 773 errors
     HopCacheTTLSeconds = 1800,  -- Expire visited JobId cache entries after 30 minutes
+    RestrictedTTLSeconds = 600, -- Blacklist JobIds returning Error 773 / Unauthorized for 10 min
 
     -- Alert / Behavior Settings
     AutoStayOnFind = true,
