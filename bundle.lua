@@ -1,25 +1,24 @@
 --[[
     ===================================================================
-    REDZ STYLE BLOX FRUITS FINDER & SERVER HOPPER (DELTA MOBILE v2.3)
+    REDZ STYLE BLOX FRUITS FINDER & SERVER HOPPER (DELTA MOBILE v2.4)
     ===================================================================
     - Auto-bundled from src/** so standalone & modular versions match 100%
     - Target Executor: Delta Mobile (Android / iOS) & PC Compatible
     - Patch v2.2:
-      * Exact-first + gated substring fruit matching (no Door/IceCastle/non-fruit hits)
-      * Fruit attribute check (OriginalName/FruitName) & no Vector3(0,0,0) void TP
-      * Boss Sea check, [Lv. ...] suffix stripping, rip_indra True Form, min 1% HP alive
-      * Mirage/Kitsune Island TP card (Instance + Distance), BoolValue Full Moon fix
-      * Strict Sea 2 Legendary Sword Dealer detection
-      * Multitouch-safe dragging (activeInput + UserInputService.InputEnded)
-      * Strict Discord Webhook URL validation + HTTP StatusCode (200..299) check
-      * Hopper URL-encoded cursor, HTTP 429 backoff, TTL cache, tracked retryThread
-      * 3-state Fruit Filter cycler, non-blocking Scan Now, live TP, Clear Cache & Unload
-      * Auto-starts AutoHop if Config.AutoHop == true + Session.Alive guard post-scan
+      * Exact-first + gated substring fruit matching, attribute check, no void TP
+      * Boss Sea check, [Lv. ...] stripping, rip_indra True Form, min 1% HP alive
+      * Mirage/Kitsune Island TP card, BoolValue Full Moon fix, Sea 2 LSD check
+      * Multitouch drag, strict Webhook URL + HTTP status check, 3-state filter
     - Patch v2.3:
-      * Bug 1: sortOrder=Asc + excludeFullGames=true, 7-page cap, Min=2/Max=9, shuffled pool
-      * Bug 3: Persist/load UI settings in DeltaBlox_Config.json + Reset Saved Config button
-      * Bug 4: In-memory serverPool (45s TTL), Retry-After + 6s/12s/20s 429 backoff, HopDelay=8s
+      * Config persistence, serverPool cache, Retry-After + 429 backoff
       * Note: queue_on_teleport intentionally omitted (place in Delta Auto Execute)
+    - Patch v2.4:
+      * Error 773 fix: TeleportInitFailed classification, 10m restrictedJobIds blacklist,
+        isTeleporting lock (12s), single-owner AutoHop loop, Desc default, Min=4/Max=10
+      * Folder-isolated workspace storage (DeltaBloxFruits/): auto-migrates root JSON
+        and destroys duplicate root JSON files so inside-folder copy stays main
+      * Hardened read-only CommF_ ("EliteHunter", "Progress"): Sea 3 check, timeout guard,
+        negative cache per JobId, safe table formatting + Read-Only Remote Inspector
 ]]
 
 -----------------------------------------------------------------------
@@ -214,7 +213,7 @@ ENV.DeltaBloxFruitsFinderLoaded = true
 local Constants = (function()
 -- src/core/constants.lua
 --[[
-    Blox Fruits Constants & Database (v2.2 - Updated Dec 2026)
+    Blox Fruits Constants & Database (v2.4 - Updated Dec 2026)
     Reflects Update 28-30 fruit reworks/renames (Blade, Eagle, Creation,
     Lightning, Tiger, Magnet), updated prices/rarities, renamed LSD swords
     (Saishi, Oroshi, Shizu), and Sea 1-3 boss additions/renames.
@@ -409,7 +408,7 @@ end)()
 local Utils = (function()
 -- src/core/utils.lua
 --[[
-    Blox Fruits Utils - Mobile / Delta Optimized (v2.3 Patched)
+    Blox Fruits Utils - Mobile / Delta Optimized (v2.4 Patched)
     Handles HTTP requests, clipboard, multitouch-safe dragging, notifications,
     audio, formatting helpers, viewport helper, and safe read-only CommF_ lookup.
 ]]
@@ -544,15 +543,86 @@ function Utils.GetCurrentSea()
 end
 
 -- Safe lookup for Blox Fruits CommF_ RemoteFunction (read-only helper)
+-- Returns (commInstance, pathLabel) - callers reading 1 value remain compatible.
 function Utils.GetCommF()
-    local ok, comm = pcall(function()
+    local ok, comm, path = pcall(function()
         local remotes = ReplicatedStorage:FindFirstChild("Remotes")
-        return remotes and remotes:FindFirstChild("CommF_")
+        if remotes then
+            local found = remotes:FindFirstChild("CommF_")
+            if found then
+                return found, "ReplicatedStorage.Remotes.CommF_"
+            end
+        end
+        return nil, nil
     end)
     if ok and comm and comm:IsA("RemoteFunction") then
-        return comm
+        return comm, path
     end
-    return nil
+    return nil, nil
+end
+
+-- Strictly read-only remote discovery (NEVER invokes/fires any remote)
+-- Lists children of ReplicatedStorage.Remotes and ReplicatedStorage.Modules.Net (if present)
+function Utils.InspectRemotes(maxPerFolder)
+    local cap = math.max(10, math.min(120, math.floor(tonumber(maxPerFolder) or 60)))
+    local info = {
+        PlaceId = game.PlaceId,
+        JobId = tostring(game.JobId or ""),
+        Sea = Utils.GetCurrentSea(),
+        CommFFound = false,
+        CommFClass = nil,
+        CommFPath = nil,
+        RemotesFolderFound = false,
+        RemotesCount = 0,
+        Remotes = {},
+        RemotesTruncated = false,
+        NetFolderFound = false,
+        NetCount = 0,
+        NetRemotes = {},
+        NetTruncated = false,
+    }
+
+    pcall(function()
+        local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+        if remotes then
+            info.RemotesFolderFound = true
+            local children = remotes:GetChildren()
+            info.RemotesCount = #children
+            table.sort(children, function(a, b) return a.Name < b.Name end)
+            for i, child in ipairs(children) do
+                if child.Name == "CommF_" then
+                    info.CommFFound = true
+                    info.CommFClass = child.ClassName
+                    info.CommFPath = "ReplicatedStorage.Remotes.CommF_"
+                end
+                if i <= cap then
+                    info.Remotes[#info.Remotes + 1] = child.Name .. " (" .. child.ClassName .. ")"
+                else
+                    info.RemotesTruncated = true
+                end
+            end
+        end
+    end)
+
+    pcall(function()
+        local modules = ReplicatedStorage:FindFirstChild("Modules")
+        local net = modules and modules:FindFirstChild("Net")
+        if net then
+            info.NetFolderFound = true
+            local children = net:GetChildren()
+            info.NetCount = #children
+            table.sort(children, function(a, b) return a.Name < b.Name end)
+            for i, child in ipairs(children) do
+                if i <= cap then
+                    info.NetRemotes[#info.NetRemotes + 1] = child.Name .. " (" .. child.ClassName .. ")"
+                else
+                    info.NetTruncated = true
+                end
+            end
+        end
+    end)
+
+    return info
 end
 
 -- Live Instance Position Resolver (BasePart, Model, or Tool)
@@ -740,9 +810,256 @@ function Utils.MakeDraggable(handle, target, keepInsideScreen)
 end
 
 -- ==========================================
--- CONFIG PERSISTENCE (DeltaBlox_Config.json)
+-- WORKSPACE FOLDER ISOLATION & DEDUPLICATION
 -- ==========================================
+local DATA_FOLDER = "DeltaBloxFruits"
 local CONFIG_FILE_NAME = "DeltaBlox_Config.json"
+local HOP_CACHE_FILE_NAME = "DeltaBlox_HopCache.json"
+local MANAGED_FILES = { CONFIG_FILE_NAME, HOP_CACHE_FILE_NAME }
+
+local storageStats = {
+    Folder = DATA_FOLDER,
+    FolderReady = false,
+    Migrated = {},
+    DeletedDuplicates = {},
+    LastCleanupAt = 0,
+}
+
+local function safeIsFolder(path)
+    if type(isfolder) ~= "function" then return false, false end
+    local ok, exists = pcall(isfolder, path)
+    return ok, (ok and exists == true)
+end
+
+local function safeMakeFolder(path)
+    if type(makefolder) ~= "function" then return false end
+    local ok = pcall(makefolder, path)
+    return ok
+end
+
+local function safeIsFile(path)
+    if type(isfile) ~= "function" then return false, false end
+    local ok, exists = pcall(isfile, path)
+    return ok, (ok and exists == true)
+end
+
+local function safeReadFile(path)
+    if type(readfile) ~= "function" then return nil end
+    local ok, content = pcall(readfile, path)
+    if ok and type(content) == "string" then
+        return content
+    end
+    return nil
+end
+
+local function safeWriteFile(path, content)
+    if type(writefile) ~= "function" then return false end
+    local ok = pcall(writefile, path, content)
+    return ok
+end
+
+local function safeDelFile(path)
+    if type(delfile) ~= "function" then return false end
+    local ok = pcall(delfile, path)
+    return ok
+end
+
+local function hasPathSeparator(p)
+    local s = tostring(p or "")
+    return s:find("/", 1, true) ~= nil or s:find("\\", 1, true) ~= nil
+end
+
+local function extractBaseName(path)
+    local s = tostring(path or ""):gsub("\\", "/")
+    return s:match("([^/]+)$") or s
+end
+
+local function appendUnique(list, item)
+    for _, v in ipairs(list) do
+        if v == item then return end
+    end
+    list[#list + 1] = item
+end
+
+function Utils.GetDataFolder()
+    return DATA_FOLDER
+end
+
+function Utils.GetManagedFiles()
+    local copy = {}
+    for i, name in ipairs(MANAGED_FILES) do
+        copy[i] = name
+    end
+    return copy
+end
+
+function Utils.EnsureDataFolder()
+    local canCheck, exists = safeIsFolder(DATA_FOLDER)
+    if canCheck and exists then
+        storageStats.FolderReady = true
+        return true
+    end
+
+    if type(makefolder) == "function" then
+        safeMakeFolder(DATA_FOLDER)
+        local recheckOk, nowExists = safeIsFolder(DATA_FOLDER)
+        if recheckOk then
+            storageStats.FolderReady = nowExists
+            return nowExists
+        end
+        -- Executor supports makefolder but not isfolder
+        storageStats.FolderReady = true
+        return true
+    end
+
+    storageStats.FolderReady = false
+    return false
+end
+
+function Utils.GetDataFilePath(fileName)
+    local target = tostring(fileName or CONFIG_FILE_NAME)
+    if hasPathSeparator(target) then
+        return target
+    end
+    if Utils.EnsureDataFolder() then
+        return DATA_FOLDER .. "/" .. target
+    end
+    return target
+end
+
+-- Resolves a workspace JSON filename to DeltaBloxFruits/<fileName>.
+-- Deduplication rules:
+--   1. Both inside folder and root exist -> keep inside copy as main, destroy root copy.
+--   2. Only root exists -> copy into folder, verify write succeeded, then destroy root copy.
+--   3. Only inside exists / neither -> return inside path directly.
+function Utils.ResolveDataFile(fileName)
+    local target = tostring(fileName or CONFIG_FILE_NAME)
+    if hasPathSeparator(target) then
+        return target, "custom"
+    end
+
+    if not Utils.EnsureDataFolder() then
+        return target, "no_folder_support"
+    end
+
+    local insidePath = DATA_FOLDER .. "/" .. target
+    local rootPath = target
+    local _, insideExists = safeIsFile(insidePath)
+    local _, rootExists = safeIsFile(rootPath)
+
+    if insideExists and rootExists then
+        if safeDelFile(rootPath) then
+            appendUnique(storageStats.DeletedDuplicates, rootPath)
+            print("[DeltaBlox] Destroyed duplicate root file: " .. rootPath .. " (keeping " .. insidePath .. ")")
+        else
+            warn("[DeltaBlox] Failed to delete duplicate root file: " .. rootPath)
+        end
+        return insidePath, "deduped"
+    elseif (not insideExists) and rootExists then
+        local content = safeReadFile(rootPath)
+        if content ~= nil and safeWriteFile(insidePath, content) then
+            local canCheckInside, written = safeIsFile(insidePath)
+            local writtenOk = (not canCheckInside) or written
+            local verifyContent = safeReadFile(insidePath)
+            if writtenOk and (verifyContent == nil or #verifyContent == #content) then
+                if safeDelFile(rootPath) then
+                    appendUnique(storageStats.Migrated, target)
+                    print("[DeltaBlox] Migrated " .. rootPath .. " -> " .. insidePath .. " and removed root copy.")
+                end
+                return insidePath, "migrated"
+            end
+        end
+        warn("[DeltaBlox] Migration failed for " .. rootPath .. "; using root copy safely until write succeeds.")
+        return rootPath, "migration_failed"
+    end
+
+    return insidePath, insideExists and "inside" or "new"
+end
+
+-- Cleans duplicate JSON files at workspace root that also exist inside DeltaBloxFruits/.
+-- Safe: only deletes a root file when an exact matching managed filename OR exact matching
+-- .json filename exists inside DeltaBloxFruits/ (never touches unrelated scripts' files).
+function Utils.CleanupRootDuplicates(extraFileNames)
+    local result = {
+        Folder = DATA_FOLDER,
+        FolderReady = Utils.EnsureDataFolder(),
+        Migrated = {},
+        DeletedDuplicates = {},
+    }
+    if not result.FolderReady then
+        return result
+    end
+
+    local candidates = {}
+    local seen = {}
+    local function addCandidate(name)
+        local base = extractBaseName(name)
+        if base == "" or base:find("%.%.", 1, true) then return end
+        if not seen[base] then
+            seen[base] = true
+            candidates[#candidates + 1] = base
+        end
+    end
+
+    for _, name in ipairs(MANAGED_FILES) do
+        addCandidate(name)
+    end
+    if type(extraFileNames) == "table" then
+        for _, name in ipairs(extraFileNames) do
+            addCandidate(name)
+        end
+    end
+
+    -- Also catch any extra *.json placed inside DeltaBloxFruits/ that has an identical duplicate at root
+    if type(listfiles) == "function" then
+        local okList, entries = pcall(listfiles, DATA_FOLDER)
+        if okList and type(entries) == "table" then
+            for _, entry in ipairs(entries) do
+                local base = extractBaseName(entry)
+                if base:lower():sub(-5) == ".json" and base ~= "" and not base:find("%.%.", 1, true) then
+                    local insidePath = DATA_FOLDER .. "/" .. base
+                    local _, insideOk = safeIsFile(insidePath)
+                    local _, rootOk = safeIsFile(base)
+                    if insideOk and rootOk then
+                        addCandidate(base)
+                    end
+                end
+            end
+        end
+    end
+
+    for _, base in ipairs(candidates) do
+        local _, status = Utils.ResolveDataFile(base)
+        if status == "migrated" then
+            result.Migrated[#result.Migrated + 1] = base
+        elseif status == "deduped" then
+            result.DeletedDuplicates[#result.DeletedDuplicates + 1] = base
+        end
+    end
+
+    storageStats.LastCleanupAt = os.time()
+    return result
+end
+
+function Utils.GetStorageStatus()
+    local migCopy = {}
+    for i, v in ipairs(storageStats.Migrated) do migCopy[i] = v end
+    local delCopy = {}
+    for i, v in ipairs(storageStats.DeletedDuplicates) do delCopy[i] = v end
+    return {
+        Folder = DATA_FOLDER,
+        FolderReady = storageStats.FolderReady,
+        ConfigPath = Utils.GetDataFilePath(CONFIG_FILE_NAME),
+        HopCachePath = Utils.GetDataFilePath(HOP_CACHE_FILE_NAME),
+        Migrated = migCopy,
+        DeletedDuplicates = delCopy,
+        LastCleanupAt = storageStats.LastCleanupAt,
+    }
+end
+
+-- ==========================================
+-- CONFIG PERSISTENCE (DeltaBloxFruits/DeltaBlox_Config.json)
+-- ==========================================
 local DEFAULT_CONFIG_SNAPSHOT = nil
 local CONFIG_KEYS = {
     "WebhookURL",
@@ -758,6 +1075,7 @@ local CONFIG_KEYS = {
     "StrictFullMoon",
     "DetectSwordDealer",
     "UseRemoteCheck",
+    "RemoteTimeoutSeconds",
     "AutoHop",
     "HopDelay",
     "MaxServerPlayers",
@@ -767,6 +1085,7 @@ local CONFIG_KEYS = {
     "HopMaxPages",
     "ServerPoolTTLSeconds",
     "HopCacheTTLSeconds",
+    "RestrictedTTLSeconds",
     "AutoStayOnFind",
     "AutoTeleport",
     "SoundAlert",
@@ -818,7 +1137,7 @@ function Utils.SanitizeConfig(Config)
     end
 
     if Config.ServerSortOrder ~= "Asc" and Config.ServerSortOrder ~= "Desc" then
-        Config.ServerSortOrder = "Asc"
+        Config.ServerSortOrder = "Desc"
     end
 
     if not isFiniteNumber(Config.HopDelay) or Config.HopDelay < 0 then
@@ -826,13 +1145,13 @@ function Utils.SanitizeConfig(Config)
     end
 
     if not isFiniteNumber(Config.MinServerPlayers) or Config.MinServerPlayers < 1 then
-        Config.MinServerPlayers = 2
+        Config.MinServerPlayers = 4
     else
         Config.MinServerPlayers = math.floor(Config.MinServerPlayers)
     end
 
     if not isFiniteNumber(Config.MaxServerPlayers) or Config.MaxServerPlayers < Config.MinServerPlayers then
-        Config.MaxServerPlayers = math.max(9, Config.MinServerPlayers)
+        Config.MaxServerPlayers = math.max(10, Config.MinServerPlayers)
     else
         Config.MaxServerPlayers = math.floor(Config.MaxServerPlayers)
     end
@@ -844,13 +1163,25 @@ function Utils.SanitizeConfig(Config)
     end
 
     if not isFiniteNumber(Config.ServerPoolTTLSeconds) then
-        Config.ServerPoolTTLSeconds = 45
+        Config.ServerPoolTTLSeconds = 30
     else
         Config.ServerPoolTTLSeconds = math.max(10, math.min(180, math.floor(Config.ServerPoolTTLSeconds)))
     end
 
     if not isFiniteNumber(Config.HopCacheTTLSeconds) or Config.HopCacheTTLSeconds < 60 then
         Config.HopCacheTTLSeconds = 1800
+    end
+
+    if not isFiniteNumber(Config.RestrictedTTLSeconds) then
+        Config.RestrictedTTLSeconds = 600
+    else
+        Config.RestrictedTTLSeconds = math.max(60, math.min(3600, math.floor(Config.RestrictedTTLSeconds)))
+    end
+
+    if not isFiniteNumber(Config.RemoteTimeoutSeconds) then
+        Config.RemoteTimeoutSeconds = 3
+    else
+        Config.RemoteTimeoutSeconds = math.max(1, math.min(10, math.floor(Config.RemoteTimeoutSeconds)))
     end
 
     if not isFiniteNumber(Config.AlertCooldownSeconds) or Config.AlertCooldownSeconds < 0 then
@@ -862,14 +1193,15 @@ end
 
 function Utils.LoadConfig(Config, fileName)
     if type(Config) ~= "table" then return false end
-    local targetFile = fileName or CONFIG_FILE_NAME
+    local rawName = fileName or CONFIG_FILE_NAME
     if type(readfile) ~= "function" or type(isfile) ~= "function" then
         Utils.SanitizeConfig(Config)
         return false
     end
 
+    local targetFile = Utils.ResolveDataFile(rawName)
     local loaded = false
-    local okCheck, exists = pcall(isfile, targetFile)
+    local okCheck, exists = safeIsFile(targetFile)
     if okCheck and exists then
         pcall(function()
             local content = readfile(targetFile)
@@ -896,12 +1228,20 @@ function Utils.SaveConfig(Config, fileName)
     if type(Config) ~= "table" or type(writefile) ~= "function" then
         return false
     end
-    local targetFile = fileName or CONFIG_FILE_NAME
+    local rawName = fileName or CONFIG_FILE_NAME
     Utils.SanitizeConfig(Config)
     local payload = Utils.SnapshotConfig(Config)
-    local ok = pcall(function()
-        writefile(targetFile, Utils.JsonEncode(payload))
-    end)
+    local targetFile = Utils.GetDataFilePath(rawName)
+    local ok = safeWriteFile(targetFile, Utils.JsonEncode(payload))
+
+    -- If saving inside DATA_FOLDER succeeded, destroy any stray root duplicate
+    if ok and (not hasPathSeparator(rawName)) and targetFile ~= rawName then
+        local _, rootExists = safeIsFile(rawName)
+        if rootExists and safeDelFile(rawName) then
+            appendUnique(storageStats.DeletedDuplicates, rawName)
+            print("[DeltaBlox] Destroyed stray root duplicate on save: " .. rawName)
+        end
+    end
     return ok
 end
 
@@ -917,14 +1257,21 @@ function Utils.ResetConfig(Config, defaults, fileName)
     end
     Utils.SanitizeConfig(Config)
 
-    local targetFile = fileName or CONFIG_FILE_NAME
+    local rawName = fileName or CONFIG_FILE_NAME
+    local targetFile = Utils.GetDataFilePath(rawName)
     if type(delfile) == "function" and type(isfile) == "function" then
-        local okCheck, exists = pcall(isfile, targetFile)
-        if okCheck and exists then
-            pcall(delfile, targetFile)
+        local _, existsInside = safeIsFile(targetFile)
+        if existsInside then
+            safeDelFile(targetFile)
+        end
+        if (not hasPathSeparator(rawName)) and targetFile ~= rawName then
+            local _, existsRoot = safeIsFile(rawName)
+            if existsRoot then
+                safeDelFile(rawName)
+            end
         end
     else
-        Utils.SaveConfig(Config, targetFile)
+        Utils.SaveConfig(Config, rawName)
     end
     return true
 end
@@ -935,9 +1282,12 @@ end)()
 local Config = (function()
 -- src/config.lua
 --[[
-    Blox Fruits Server Finder - User Configuration (v2.3 Patched)
+    Blox Fruits Server Finder - User Configuration (v2.4 Patched)
     Edit directly or toggle in real-time via the UI.
-    Settings are persisted to DeltaBlox_Config.json (Bug 3 fix).
+    Settings are persisted inside executor workspace folder:
+      DeltaBloxFruits/DeltaBlox_Config.json
+    Any duplicate root DeltaBlox_Config.json / DeltaBlox_HopCache.json is migrated
+    (if needed) and removed automatically so the copy inside DeltaBloxFruits/ is main.
 ]]
 
 local Config = {
@@ -964,19 +1314,23 @@ local Config = {
 
     -- Optional Read-Only Remote Check (CommF_)
     -- Disabled by default to avoid extra remote calls / network load.
-    -- When enabled, only executes read-only "EliteHunter" "Progress" once per server (never auto-buys swords).
+    -- When enabled, ONLY executes read-only ("EliteHunter", "Progress") in Sea 3,
+    -- once per server JobId (including negative caching on nil/error/timeout), with timeout.
+    -- Never calls unverified/mutating remotes (e.g., sword dealer buy/check args).
     UseRemoteCheck = false,
+    RemoteTimeoutSeconds = 3,   -- Prevent hanging InvokeServer from freezing scan/AutoHop (1..10s)
 
-    -- Server Hopper Settings (Bug 1 & Bug 4 fix)
+    -- Server Hopper Settings (v2.4 Error 773 Fix)
     AutoHop = false,
     HopDelay = 8,               -- Seconds to wait before hopping (supports fractional/0)
-    MaxServerPlayers = 9,       -- Leaves buffer slots on 12-player servers (capped at maxPlayers - 1)
-    MinServerPlayers = 2,       -- Skips nearly-empty/closing 1-player servers
-    ServerSortOrder = "Asc",    -- "Asc" (low-pop first) or "Desc" (high-pop first)
+    MaxServerPlayers = 10,      -- Leaves buffer slots on 12-player servers (capped at maxPlayers - 1)
+    MinServerPlayers = 4,       -- Skips low/closing servers more likely to throw Error 773
+    ServerSortOrder = "Desc",   -- "Desc" (active public servers first) or "Asc" (low-pop first)
     ExcludeFullGames = true,    -- Sends excludeFullGames=true to Roblox Games v1 API
     HopMaxPages = 7,            -- Games v1 pagination cap (~700 servers at limit=100)
-    ServerPoolTTLSeconds = 45,  -- Reuse fetched candidates in memory before hitting API again
+    ServerPoolTTLSeconds = 30,  -- Shorter TTL keeps server list fresh to reduce stale 773 errors
     HopCacheTTLSeconds = 1800,  -- Expire visited JobId cache entries after 30 minutes
+    RestrictedTTLSeconds = 600, -- Blacklist JobIds returning Error 773 / Unauthorized for 10 min
 
     -- Alert / Behavior Settings
     AutoStayOnFind = true,
@@ -995,7 +1349,7 @@ end)()
 local Detector = (function()
 -- src/modules/detector.lua
 --[[
-    Blox Fruits Detector Module (v2.2 Patched)
+    Blox Fruits Detector Module (v2.4 Patched)
     - Exact-first + gated substring fruit matching (prevents Door/IceCastle/ControlPanel/non-fruit false positives)
     - Inspects fruit attributes (OriginalName/FruitName) & only Tool/Model/BasePart direct children
     - No Vector3.new(0,0,0) void fallback on fruits/bosses
@@ -1003,7 +1357,8 @@ local Detector = (function()
     - Mirage Island & Kitsune Island across _WorldOrigin.Locations, Workspace.Map, and Workspace (returns Instance + Distance)
     - Full Moon BoolValue .Value == true fix + verified ID 9709149431
     - Strict Sea 2 "Legendary Sword Dealer" check (never matches ordinary sword dealers)
-    - Optional read-only CommF_ ("EliteHunter", "Progress") cached once per server JobId
+    - Hardened read-only CommF_ ("EliteHunter", "Progress") with Sea 3 guard, timeout,
+      negative caching per JobId, safe table formatting, and read-only Remote Inspector
 ]]
 
 local Workspace = game:GetService("Workspace")
@@ -1014,8 +1369,51 @@ local Detector = {}
 
 local remoteCache = {
     JobId = nil,
+    Attempted = false,
     EliteProgress = nil,
+    Status = "idle",
+    CheckedAt = 0,
 }
+local remoteCallSeq = 0
+
+local function formatRemoteValue(val, Utils)
+    local t = type(val)
+    if t == "string" then
+        local trimmed = (Utils and Utils.Trim and Utils.Trim(val)) or val
+        return trimmed ~= "" and trimmed or nil
+    elseif t == "number" or t == "boolean" then
+        return tostring(val)
+    elseif t == "table" then
+        local encoded = Utils and Utils.JsonEncode and Utils.JsonEncode(val) or nil
+        if type(encoded) == "string" and encoded ~= "{}" then
+            if #encoded > 120 then
+                return string.sub(encoded, 1, 117) .. "..."
+            end
+            return encoded
+        end
+        local parts = {}
+        local count = 0
+        for k, v in pairs(val) do
+            count = count + 1
+            if count > 6 then
+                parts[#parts + 1] = "..."
+                break
+            end
+            parts[#parts + 1] = tostring(k) .. "=" .. tostring(v)
+        end
+        return (#parts > 0) and ("{" .. table.concat(parts, ", ") .. "}") or "empty table"
+    end
+    return tostring(val)
+end
+
+function Detector.ResetRemoteCache()
+    remoteCallSeq = remoteCallSeq + 1
+    remoteCache.JobId = nil
+    remoteCache.Attempted = false
+    remoteCache.EliteProgress = nil
+    remoteCache.Status = "idle"
+    remoteCache.CheckedAt = 0
+end
 
 local cachedFruitIndex = nil
 local cachedFruitsRef = nil
@@ -1481,7 +1879,7 @@ function Detector.ScanLegendarySwordDealer(Utils)
         local function checkFolder(folder)
             if not folder then return false end
             for _, npc in ipairs(folder:GetChildren()) do
-                if not Players:GetPlayerFromCharacter(npc) then
+                if npc:IsA("Model") and not Players:GetPlayerFromCharacter(npc) then
                     local lower = npc.Name:lower()
                     if npc.Name == "Legendary Sword Dealer"
                         or lower:find("legendary sword dealer", 1, true) then
@@ -1507,31 +1905,129 @@ function Detector.ScanLegendarySwordDealer(Utils)
     return result
 end
 
--- 6. Optional read-only CommF_ check (strictly EliteHunter Progress; never buys swords)
-function Detector.GetEliteProgressSafe(Config, Utils)
+-- 6. Optional read-only CommF_ check (strictly EliteHunter Progress in Sea 3; never buys swords)
+--    Hardened: Sea 3 check, timeout guard, negative cache per JobId, safe formatting.
+function Detector.GetEliteProgressSafe(Config, Utils, forceRefresh)
     if not (Config and Config.UseRemoteCheck) then
         return nil
     end
 
-    if remoteCache.JobId == game.JobId and remoteCache.EliteProgress ~= nil then
+    local currentJobId = tostring(game.JobId or "")
+    if remoteCache.JobId ~= currentJobId then
+        remoteCallSeq = remoteCallSeq + 1
+        remoteCache.JobId = currentJobId
+        remoteCache.Attempted = false
+        remoteCache.EliteProgress = nil
+        remoteCache.Status = "idle"
+        remoteCache.CheckedAt = 0
+    end
+
+    if remoteCache.Attempted and not forceRefresh then
         return remoteCache.EliteProgress
+    end
+
+    local currentSea = getSeaFallback(Utils)
+    if currentSea ~= 3 then
+        remoteCache.Attempted = true
+        remoteCache.EliteProgress = nil
+        remoteCache.Status = "sea_not_3"
+        remoteCache.CheckedAt = os.time()
+        return nil
     end
 
     local comm = Utils and Utils.GetCommF and Utils.GetCommF() or nil
     if not comm then
+        remoteCache.Attempted = true
+        remoteCache.EliteProgress = nil
+        remoteCache.Status = "commf_missing"
+        remoteCache.CheckedAt = os.time()
         return nil
     end
 
-    local ok, res = pcall(function()
-        return comm:InvokeServer("EliteHunter", "Progress")
+    local timeout = math.max(1, math.min(10, tonumber(Config.RemoteTimeoutSeconds) or 3))
+    local myCallSeq = remoteCallSeq + 1
+    remoteCallSeq = myCallSeq
+    remoteCache.Attempted = true
+    remoteCache.CheckedAt = os.time()
+
+    local done = false
+    local callOk = false
+    local callRes = nil
+
+    task.spawn(function()
+        local ok, res = pcall(function()
+            return comm:InvokeServer("EliteHunter", "Progress")
+        end)
+        callOk = ok
+        callRes = res
+        done = true
     end)
 
-    if ok and res ~= nil then
-        remoteCache.JobId = game.JobId
-        remoteCache.EliteProgress = tostring(res)
+    local deadline = os.clock() + timeout
+    while (not done) and os.clock() < deadline do
+        task.wait(0.1)
+    end
+
+    if myCallSeq ~= remoteCallSeq or tostring(game.JobId or "") ~= currentJobId then
+        return nil
+    end
+
+    if not done then
+        remoteCache.EliteProgress = nil
+        remoteCache.Status = "timeout"
+        warn("[DeltaDetector] CommF_ EliteHunter Progress timed out after " .. tostring(timeout) .. "s (cached for this server).")
+        return nil
+    end
+
+    if callOk and callRes ~= nil then
+        local formatted = formatRemoteValue(callRes, Utils)
+        remoteCache.EliteProgress = formatted
+        remoteCache.Status = formatted and "ok" or "empty"
         return remoteCache.EliteProgress
     end
+
+    remoteCache.EliteProgress = nil
+    remoteCache.Status = callOk and "nil_response" or ("error: " .. tostring(callRes))
     return nil
+end
+
+function Detector.GetRemoteStatus()
+    return {
+        JobId = remoteCache.JobId,
+        Attempted = remoteCache.Attempted,
+        Status = remoteCache.Status,
+        Value = remoteCache.EliteProgress,
+        CheckedAt = remoteCache.CheckedAt,
+    }
+end
+
+-- Read-only remote diagnostic report (NEVER fires/invokes mutating remotes)
+function Detector.InspectRemotes(Utils)
+    if not (Utils and Utils.InspectRemotes) then
+        return nil, "Utils.InspectRemotes unavailable."
+    end
+
+    local info = Utils.InspectRemotes(60)
+    local rState = Detector.GetRemoteStatus()
+    local lines = {
+        "=== DeltaBlox Read-Only Remote Report (v2.4) ===",
+        string.format("PlaceId: %s | Sea: %d | JobId: %s", tostring(info.PlaceId), info.Sea, info.JobId),
+        string.format("CommF_: %s (%s)", info.CommFFound and "FOUND" or "MISSING", tostring(info.CommFClass or "n/a")),
+        string.format("EliteHunter Cache: status=%s | value=%s", tostring(rState.Status), tostring(rState.Value or "nil")),
+        string.format("ReplicatedStorage.Remotes: %s (%d items)", info.RemotesFolderFound and "YES" or "NO", info.RemotesCount),
+    }
+
+    if #info.Remotes > 0 then
+        lines[#lines + 1] = "  " .. table.concat(info.Remotes, ", ") .. (info.RemotesTruncated and " ... (truncated)" or "")
+    end
+
+    lines[#lines + 1] = string.format("ReplicatedStorage.Modules.Net: %s (%d items)", info.NetFolderFound and "YES" or "NO", info.NetCount)
+    if #info.NetRemotes > 0 then
+        lines[#lines + 1] = "  " .. table.concat(info.NetRemotes, ", ") .. (info.NetTruncated and " ... (truncated)" or "")
+    end
+
+    lines[#lines + 1] = "Note: Pure read-only inspection (0 FireServer/InvokeServer calls fired)."
+    return info, table.concat(lines, "\n")
 end
 
 -- Comprehensive scan aggregator
@@ -1561,10 +2057,15 @@ end)()
 local Hop = (function()
 -- src/modules/hop.lua
 --[[
-    Blox Fruits Server Hopper Module (v2.3 Patched)
-    - Bug 1 fix: sortOrder=Asc + excludeFullGames=true, 7-page cap, shuffled candidate pool
-    - Bug 4 fix: in-memory serverPool cache (45s TTL), Retry-After header + escalating 429 backoff
-    - Saves Config.AutoHop = false to DeltaBlox_Config.json when AutoStayOnFind triggers
+    Blox Fruits Server Hopper Module (v2.4 Patched)
+    - Error 773 fix: TeleportInitFailed classification (Unauthorized/773/Flooded/IsTeleporting/GameFull/etc.)
+    - Restricted JobId blacklist (10 min TTL) preserved across cache wrap-arounds
+    - Single-owner AutoHop loop (no competing retryThread) + isTeleporting lock (12s timeout)
+    - Active fail listener on manual HopOnce too + debounced notifications (6s min interval)
+    - Folder-isolated DeltaBloxFruits/DeltaBlox_HopCache.json via Utils.ResolveDataFile
+      (auto-migrates/destroys stray root DeltaBlox_HopCache.json)
+    - Default Desc sort (active public servers first), Min=4/Max=10, 30s pool TTL, 429 backoff
+    - Saves Config.AutoHop = false to DeltaBloxFruits/DeltaBlox_Config.json when AutoStayOnFind triggers
     - Note: queue_on_teleport intentionally omitted (handled via Delta Auto Execute)
 ]]
 
@@ -1574,13 +2075,17 @@ local HttpService = game:GetService("HttpService")
 
 local Hop = {}
 local isHoppingActive = false
+local isTeleporting = false
+local teleportStartedAt = 0
+local lastAttemptedJobId = nil
 local currentHopThread = nil
-local retryThread = nil
-local retryScheduled = false
 local visitedServers = {}
+local restrictedJobIds = {}
 local historyLoaded = false
 local historyFileName = "DeltaBlox_HopCache.json"
 local MAX_CACHE_ENTRIES = 500
+local TELEPORT_LOCK_SECONDS = 12
+local NOTIFY_MIN_INTERVAL = 6
 
 local serverPool = {}
 local serverPoolUpdatedAt = 0
@@ -1590,12 +2095,36 @@ local savedCursorAt = 0
 local CURSOR_TTL_SECONDS = 120
 
 local rateLimitUntil = 0
+local nextHopAllowedAt = 0
 local consecutive429 = 0
+local lastNotifyAt = {}
 
 local lastPlaceId = nil
 local lastConfig = nil
 local lastUtils = nil
 local teleportFailConn = nil
+
+local function getHistoryPath(Utils, forResolve)
+    if Utils then
+        if forResolve and type(Utils.ResolveDataFile) == "function" then
+            return Utils.ResolveDataFile(historyFileName)
+        elseif type(Utils.GetDataFilePath) == "function" then
+            return Utils.GetDataFilePath(historyFileName)
+        end
+    end
+    return historyFileName
+end
+
+local function notify(Utils, key, title, message, duration)
+    if not (Utils and type(Utils.Notify) == "function") then return end
+    local now = os.clock()
+    local last = lastNotifyAt[key]
+    if last and (now - last) < NOTIFY_MIN_INTERVAL then
+        return
+    end
+    lastNotifyAt[key] = now
+    Utils.Notify(title, message, duration or 4)
+end
 
 local function getCacheTTL(Config)
     local ttl = Config and tonumber(Config.HopCacheTTLSeconds)
@@ -1605,12 +2134,20 @@ local function getCacheTTL(Config)
     return 1800
 end
 
+local function getRestrictedTTL(Config)
+    local ttl = Config and tonumber(Config.RestrictedTTLSeconds)
+    if ttl and ttl >= 60 then
+        return ttl
+    end
+    return 600
+end
+
 local function getPoolTTL(Config)
     local ttl = Config and tonumber(Config.ServerPoolTTLSeconds)
     if ttl and ttl >= 10 then
         return ttl
     end
-    return 45
+    return 30
 end
 
 local function clearPool(resetCursor)
@@ -1620,6 +2157,15 @@ local function clearPool(resetCursor)
     if resetCursor then
         savedCursor = nil
         savedCursorAt = 0
+    end
+end
+
+local function pruneRestricted(ttl)
+    local now = os.time()
+    for id, ts in pairs(restrictedJobIds) do
+        if type(ts) ~= "number" or (now - ts) > ttl then
+            restrictedJobIds[id] = nil
+        end
     end
 end
 
@@ -1642,14 +2188,25 @@ local function pruneVisited(ttl)
     end
 end
 
+local function isTeleportLocked()
+    if not isTeleporting then return false end
+    if (os.clock() - teleportStartedAt) >= TELEPORT_LOCK_SECONDS then
+        isTeleporting = false
+        lastAttemptedJobId = nil
+        return false
+    end
+    return true
+end
+
 local function loadHistory(Utils, Config)
     local now = os.time()
     local ttl = getCacheTTL(Config)
     if type(readfile) == "function" and type(isfile) == "function" then
-        local okExists, exists = pcall(isfile, historyFileName)
+        local path = getHistoryPath(Utils, true)
+        local okExists, exists = pcall(isfile, path)
         if okExists and exists then
             pcall(function()
-                local content = readfile(historyFileName)
+                local content = readfile(path)
                 local data = Utils.JsonDecode(content)
                 if type(data) == "table" then
                     for k, v in pairs(data) do
@@ -1662,6 +2219,7 @@ local function loadHistory(Utils, Config)
         end
     end
     pruneVisited(ttl)
+    pruneRestricted(getRestrictedTTL(Config))
     if game.JobId and game.JobId ~= "" then
         visitedServers[game.JobId] = now
     end
@@ -1676,17 +2234,17 @@ end
 
 local function saveHistory(Utils)
     if type(writefile) == "function" and Utils then
-        pcall(function()
-            writefile(historyFileName, Utils.JsonEncode(visitedServers))
+        local path = getHistoryPath(Utils, false)
+        local ok = pcall(function()
+            writefile(path, Utils.JsonEncode(visitedServers))
         end)
-    end
-end
-
-local function cancelRetry()
-    retryScheduled = false
-    if retryThread then
-        pcall(task.cancel, retryThread)
-        retryThread = nil
+        -- Clean up any stray root duplicate after successful folder write
+        if ok and path ~= historyFileName and type(isfile) == "function" and type(delfile) == "function" then
+            local okRoot, rootExists = pcall(isfile, historyFileName)
+            if okRoot and rootExists then
+                pcall(delfile, historyFileName)
+            end
+        end
     end
 end
 
@@ -1726,10 +2284,10 @@ local function shuffleList(list)
 end
 
 local function buildPoolMeta(placeId, Config)
-    local sortOrder = (Config and Config.ServerSortOrder == "Desc") and "Desc" or "Asc"
+    local sortOrder = (Config and Config.ServerSortOrder == "Asc") and "Asc" or "Desc"
     local excludeFull = (not Config or Config.ExcludeFullGames ~= false) and "true" or "false"
-    local reqMax = tonumber(Config and Config.MaxServerPlayers) or 9
-    local reqMin = tonumber(Config and Config.MinServerPlayers) or 2
+    local reqMax = tonumber(Config and Config.MaxServerPlayers) or 10
+    local reqMin = tonumber(Config and Config.MinServerPlayers) or 4
     return table.concat({ tostring(placeId), sortOrder, tostring(reqMin), tostring(reqMax), excludeFull }, "|")
 end
 
@@ -1743,41 +2301,110 @@ local function popFromPool(Config, currentMeta)
         return nil
     end
 
+    pruneRestricted(getRestrictedTTL(Config))
     while #serverPool > 0 do
         local entry = table.remove(serverPool)
-        if entry and entry.id and entry.id ~= game.JobId and not visitedServers[entry.id] then
+        if entry and entry.id and entry.id ~= game.JobId
+            and not visitedServers[entry.id]
+            and not restrictedJobIds[entry.id] then
             return entry.id, entry
         end
     end
     return nil
 end
 
+local function classifyTeleportFailure(teleportResult, errorMessage)
+    local msg = string.lower(tostring(errorMessage or ""))
+    local resName = ""
+    pcall(function()
+        if teleportResult then
+            resName = string.lower(tostring(teleportResult.Name or teleportResult))
+        end
+    end)
+
+    if resName == "unauthorized"
+        or msg:find("773", 1, true)
+        or msg:find("restricted", 1, true)
+        or msg:find("unauthorized", 1, true)
+        or msg:find("cannot join", 1, true) then
+        return "restricted"
+    end
+
+    if resName == "flooded"
+        or msg:find("flood", 1, true)
+        or msg:find("too many", 1, true) then
+        return "flooded"
+    end
+
+    if resName == "isteleporting"
+        or msg:find("already teleporting", 1, true) then
+        return "in_progress"
+    end
+
+    if resName == "gamefull"
+        or resName == "gameended"
+        or resName == "gamenotfound"
+        or msg:find("full", 1, true)
+        or msg:find("ended", 1, true)
+        or msg:find("not found", 1, true) then
+        return "unavailable"
+    end
+
+    return "other"
+end
+
 function Hop.GetPoolCount()
     return #serverPool
 end
 
+function Hop.GetStatus()
+    local restrictedCount = 0
+    for _ in pairs(restrictedJobIds) do restrictedCount = restrictedCount + 1 end
+    local visitedCount = 0
+    for _ in pairs(visitedServers) do visitedCount = visitedCount + 1 end
+    return {
+        IsHopping = isHoppingActive,
+        IsTeleporting = isTeleportLocked(),
+        PoolCount = #serverPool,
+        RestrictedCount = restrictedCount,
+        VisitedCount = visitedCount,
+        HistoryPath = getHistoryPath(lastUtils, false),
+    }
+end
+
 function Hop.ClearCache(Utils)
     table.clear(visitedServers)
+    table.clear(restrictedJobIds)
     clearPool(true)
     rateLimitUntil = 0
+    nextHopAllowedAt = 0
     consecutive429 = 0
     if game.JobId and game.JobId ~= "" then
         visitedServers[game.JobId] = os.time()
     end
     historyLoaded = true
+
     if type(delfile) == "function" and type(isfile) == "function" then
-        local okExists, exists = pcall(isfile, historyFileName)
-        if okExists and exists then
-            pcall(delfile, historyFileName)
-            return true
+        local path = getHistoryPath(Utils, false)
+        local okInside, existsInside = pcall(isfile, path)
+        if okInside and existsInside then
+            pcall(delfile, path)
         end
+        if path ~= historyFileName then
+            local okRoot, existsRoot = pcall(isfile, historyFileName)
+            if okRoot and existsRoot then
+                pcall(delfile, historyFileName)
+            end
+        end
+        return true
     end
+
     saveHistory(Utils)
     return true
 end
 
 local function fetchServerList(placeId, Config, Utils, cursor)
-    local sortOrder = (Config and Config.ServerSortOrder == "Desc") and "Desc" or "Asc"
+    local sortOrder = (Config and Config.ServerSortOrder == "Asc") and "Asc" or "Desc"
     local excludeFull = (not Config or Config.ExcludeFullGames ~= false) and "true" or "false"
 
     local url = string.format(
@@ -1821,6 +2448,7 @@ end
 function Hop.FindNextServer(placeId, Config, Utils)
     ensureHistoryLoaded(Utils, Config)
     pruneVisited(getCacheTTL(Config))
+    pruneRestricted(getRestrictedTTL(Config))
 
     local currentMeta = buildPoolMeta(placeId, Config)
     local pooledId, pooledSrv = popFromPool(Config, currentMeta)
@@ -1833,8 +2461,8 @@ function Hop.FindNextServer(placeId, Config, Utils)
         return nil, string.format("Rate limited (cooldown %ds)", math.ceil(cooldownLeft))
     end
 
-    local reqMax = tonumber(Config.MaxServerPlayers) or 9
-    local reqMin = tonumber(Config.MinServerPlayers) or 2
+    local reqMax = tonumber(Config.MaxServerPlayers) or 10
+    local reqMin = tonumber(Config.MinServerPlayers) or 4
     local maxAttempts = math.max(1, math.min(7, math.floor(tonumber(Config.HopMaxPages) or 7)))
     local attempts = 0
     local non429Errors = 0
@@ -1894,7 +2522,10 @@ function Hop.FindNextServer(placeId, Config, Utils)
                 local maxCap = tonumber(srv.maxPlayers) or 12
                 local allowedMax = math.min(reqMax, maxCap - 1)
 
-                if srvId and srvId ~= "" and srvId ~= game.JobId and not visitedServers[srvId] and not seen[srvId] then
+                if srvId and srvId ~= "" and srvId ~= game.JobId
+                    and not visitedServers[srvId]
+                    and not restrictedJobIds[srvId]
+                    and not seen[srvId] then
                     if playing >= reqMin and playing <= allowedMax and playing < maxCap then
                         seen[srvId] = true
                         candidates[#candidates + 1] = {
@@ -1920,6 +2551,7 @@ function Hop.FindNextServer(placeId, Config, Utils)
                     wrappedAround = true
                     table.clear(visitedServers)
                     clearPool(true)
+                    -- Intentionally keep restrictedJobIds (Error 773 blacklist) intact until TTL expires
                     if game.JobId and game.JobId ~= "" then
                         visitedServers[game.JobId] = os.time()
                     end
@@ -1937,23 +2569,75 @@ function Hop.FindNextServer(placeId, Config, Utils)
     return nil, "No available server found"
 end
 
+local function ensureFailListener()
+    if teleportFailConn then return end
+    teleportFailConn = TeleportService.TeleportInitFailed:Connect(function(failedPlayer, teleportResult, errorMessage)
+        if failedPlayer and failedPlayer ~= Players.LocalPlayer then return end
+
+        local badId = lastAttemptedJobId
+        isTeleporting = false
+        lastAttemptedJobId = nil
+
+        local kind = classifyTeleportFailure(teleportResult, errorMessage)
+        warn(string.format("[DeltaHopper] Teleport failed (%s): %s | JobId=%s", kind, tostring(errorMessage), tostring(badId)))
+
+        local nowClock = os.clock()
+        local nowEpoch = os.time()
+
+        if kind == "restricted" then
+            if badId then
+                restrictedJobIds[badId] = nowEpoch
+                visitedServers[badId] = nowEpoch
+                saveHistory(lastUtils)
+            end
+            nextHopAllowedAt = math.max(nextHopAllowedAt, nowClock + 2)
+            notify(lastUtils, "tp_773", "Delta Hopper", "Server restricted (Error 773) - blacklisted & skipping.", 4)
+        elseif kind == "flooded" then
+            nextHopAllowedAt = math.max(nextHopAllowedAt, nowClock + 15)
+            notify(lastUtils, "tp_flood", "Delta Hopper", "Teleport flooded - cooling down 15s.", 5)
+        elseif kind == "in_progress" then
+            nextHopAllowedAt = math.max(nextHopAllowedAt, nowClock + 3)
+        elseif kind == "unavailable" then
+            if badId then
+                visitedServers[badId] = nowEpoch
+                saveHistory(lastUtils)
+            end
+            nextHopAllowedAt = math.max(nextHopAllowedAt, nowClock + 2)
+            notify(lastUtils, "tp_unavail", "Delta Hopper", "Target server full/closed - trying another.", 3)
+        else
+            nextHopAllowedAt = math.max(nextHopAllowedAt, nowClock + 4)
+            notify(lastUtils, "tp_other", "Delta Hopper", "Teleport failed - retrying next server.", 3)
+        end
+    end)
+end
+
 function Hop.TeleportToJobId(placeId, targetJobId, Utils)
     local player = Players.LocalPlayer
     if not player then return false, "Missing LocalPlayer" end
+    if isTeleportLocked() then return false, "Teleport already in progress" end
 
-    cancelRetry()
+    ensureFailListener()
+    lastPlaceId = placeId or lastPlaceId or game.PlaceId
+    lastUtils = Utils or lastUtils
+
+    isTeleporting = true
+    teleportStartedAt = os.clock()
+    lastAttemptedJobId = targetJobId
+
     visitedServers[targetJobId] = os.time()
     pruneVisited(getCacheTTL(lastConfig))
-    saveHistory(Utils)
+    saveHistory(lastUtils)
 
-    Utils.Notify("Delta Hopper", "Switching to server: " .. string.sub(tostring(targetJobId), 1, 8) .. "...", 4)
+    notify(lastUtils, "tp_go", "Delta Hopper", "Switching to server: " .. string.sub(tostring(targetJobId), 1, 8) .. "...", 4)
 
     local success, err = pcall(function()
         TeleportService:TeleportToPlaceInstance(placeId, targetJobId, player)
     end)
 
     if not success then
-        warn("[DeltaHopper] Teleport failed: " .. tostring(err))
+        isTeleporting = false
+        lastAttemptedJobId = nil
+        warn("[DeltaHopper] Teleport exception: " .. tostring(err))
         return false, err
     end
     return true
@@ -1968,31 +2652,24 @@ function Hop.HopOnce(placeId, Config, Utils)
         return false, "Missing Config or Utils"
     end
 
+    ensureFailListener()
+    if isTeleportLocked() then
+        return false, "Teleport already in progress"
+    end
+
+    local waitLeft = nextHopAllowedAt - os.clock()
+    if waitLeft > 0 then
+        notify(lastUtils, "tp_wait", "Delta Hopper", string.format("Cooling down (%ds) before next hop...", math.ceil(waitLeft)), 3)
+        return false, string.format("Cooldown %ds", math.ceil(waitLeft))
+    end
+
     local targetId, errMsg = Hop.FindNextServer(lastPlaceId, lastConfig, lastUtils)
     if targetId then
         return Hop.TeleportToJobId(lastPlaceId, targetId, lastUtils)
     end
 
-    lastUtils.Notify("Delta Hopper", tostring(errMsg or "No available server found."), 4)
+    notify(lastUtils, "hop_err", "Delta Hopper", tostring(errMsg or "No available server found."), 4)
     return false, errMsg or "No server found"
-end
-
-local function ensureFailListener()
-    if teleportFailConn then return end
-    teleportFailConn = TeleportService.TeleportInitFailed:Connect(function(failedPlayer, _, errorMessage)
-        if failedPlayer and failedPlayer ~= Players.LocalPlayer then return end
-        warn("[DeltaHopper] Teleport Init Failed: " .. tostring(errorMessage))
-        if isHoppingActive and not retryScheduled and lastConfig and lastUtils then
-            retryScheduled = true
-            retryThread = task.delay(2, function()
-                retryScheduled = false
-                retryThread = nil
-                if isHoppingActive and lastConfig and lastUtils then
-                    Hop.HopOnce(lastPlaceId or game.PlaceId, lastConfig, lastUtils)
-                end
-            end)
-        end
-    end)
 end
 
 function Hop.StartAutoHop(placeId, Config, Utils, scanCallback, onStopCallback)
@@ -2024,24 +2701,37 @@ function Hop.StartAutoHop(placeId, Config, Utils, scanCallback, onStopCallback)
                 if Utils and Utils.SaveConfig then
                     Utils.SaveConfig(Config)
                 end
-                cancelRetry()
                 if onStopCallback then
                     pcall(onStopCallback, "found")
                 end
                 Utils.PlayAlertSound()
-                Utils.Notify("Rare Find! 🎯", "Target found. Auto Hop stopped to hold this server.", 8)
+                notify(Utils, "rare_found", "Rare Find! 🎯", "Target found. Auto Hop stopped to hold this server.", 8)
                 break
             end
 
             waitInterruptible(tonumber(Config.HopDelay) or 8)
             if not isHoppingActive then break end
 
-            local ok = Hop.HopOnce(lastPlaceId, Config, Utils)
-            if not ok then
-                local cooldownLeft = rateLimitUntil - os.clock()
-                waitInterruptible(cooldownLeft > 0 and math.max(3, cooldownLeft) or 3)
+            local coolLeft = math.max(nextHopAllowedAt - os.clock(), rateLimitUntil - os.clock())
+            if coolLeft > 0 then
+                waitInterruptible(coolLeft)
+                if not isHoppingActive then break end
+            end
+
+            if isTeleportLocked() then
+                waitInterruptible(1)
             else
-                waitInterruptible(15)
+                local ok = Hop.HopOnce(lastPlaceId, Config, Utils)
+                if not ok then
+                    local waitSec = math.max(2, nextHopAllowedAt - os.clock(), rateLimitUntil - os.clock())
+                    waitInterruptible(waitSec)
+                else
+                    -- Wait up to TELEPORT_LOCK_SECONDS; wakes early if TeleportInitFailed releases lock
+                    local deadline = os.clock() + TELEPORT_LOCK_SECONDS
+                    while isHoppingActive and isTeleportLocked() and os.clock() < deadline do
+                        task.wait(0.25)
+                    end
+                end
             end
         end
     end)
@@ -2049,7 +2739,6 @@ end
 
 function Hop.StopAutoHop()
     isHoppingActive = false
-    cancelRetry()
     if currentHopThread then
         pcall(task.cancel, currentHopThread)
         currentHopThread = nil
@@ -2062,6 +2751,8 @@ end
 
 function Hop.Destroy()
     Hop.StopAutoHop()
+    isTeleporting = false
+    lastAttemptedJobId = nil
     if teleportFailConn then
         pcall(function() teleportFailConn:Disconnect() end)
         teleportFailConn = nil
@@ -2074,7 +2765,7 @@ end)()
 local Notifier = (function()
 -- src/modules/notifier.lua
 --[[
-    Blox Fruits Notifier Module (v2.3 Patched)
+    Blox Fruits Notifier Module (v2.4 Patched)
     - Validates trimmed Discord Webhook URL (hostname + /api/webhooks/<id>/<token>)
     - Checks HTTP response.StatusCode (200..299) & response.Success (detects 400/404/429)
     - Uses Utils.FormatNumber for Beli/HP & live Utils.GetMaxPlayers()
@@ -2184,7 +2875,7 @@ function Notifier.TestWebhook(webhookUrl, Utils)
                     { name = "🎮 Place ID", value = string.format("`%s`", tostring(game.PlaceId)), inline = true },
                     { name = "🆔 Server Job ID", value = string.format("`%s`", tostring(game.JobId)), inline = true },
                 },
-                footer = { text = "Delta Blox Fruits Finder • v2.3" },
+                footer = { text = "Delta Blox Fruits Finder • v2.4" },
                 timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
             }
         }
@@ -2228,7 +2919,7 @@ function Notifier.NotifyFruit(fruit, Config, Constants, Utils)
                         { name = "🆔 Server JobId", value = string.format("```%s```", tostring(game.JobId)), inline = false },
                         { name = "⚡ Direct Join Code:", value = string.format("```lua\n%s\n```", joinScript), inline = false },
                     },
-                    footer = { text = "Delta Blox Fruits Finder • v2.3" },
+                    footer = { text = "Delta Blox Fruits Finder • v2.4" },
                     timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
                 }
             }
@@ -2274,7 +2965,7 @@ function Notifier.NotifyBoss(boss, Config, Constants, Utils)
                         { name = "🆔 Server JobId", value = string.format("```%s```", tostring(game.JobId)), inline = false },
                         { name = "⚡ Direct Join Code:", value = string.format("```lua\n%s\n```", joinScript), inline = false },
                     },
-                    footer = { text = "Delta Blox Fruits Finder • v2.3" },
+                    footer = { text = "Delta Blox Fruits Finder • v2.4" },
                     timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
                 }
             }
@@ -2319,7 +3010,7 @@ function Notifier.NotifyMirage(mirageData, Config, Constants, Utils)
                         { name = "🆔 Job ID", value = string.format("```%s```", tostring(game.JobId)), inline = false },
                         { name = "⚡ Direct Join Code:", value = string.format("```lua\n%s\n```", joinScript), inline = false },
                     },
-                    footer = { text = "Delta Blox Fruits Finder • v2.3" },
+                    footer = { text = "Delta Blox Fruits Finder • v2.4" },
                     timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
                 }
             }
@@ -2359,7 +3050,7 @@ function Notifier.NotifyFullMoon(moonData, Config, Constants, Utils)
                         { name = "🆔 Job ID", value = string.format("```%s```", tostring(game.JobId)), inline = false },
                         { name = "⚡ Direct Join Code:", value = string.format("```lua\n%s\n```", joinScript), inline = false },
                     },
-                    footer = { text = "Delta Blox Fruits Finder • v2.3" },
+                    footer = { text = "Delta Blox Fruits Finder • v2.4" },
                     timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
                 }
             }
@@ -2398,7 +3089,7 @@ function Notifier.NotifySwordDealer(dealerData, Config, Constants, Utils)
                         { name = "🆔 Job ID", value = string.format("```%s```", tostring(game.JobId)), inline = false },
                         { name = "⚡ Direct Join Code:", value = string.format("```lua\n%s\n```", joinScript), inline = false },
                     },
-                    footer = { text = "Delta Blox Fruits Finder • v2.3" },
+                    footer = { text = "Delta Blox Fruits Finder • v2.4" },
                     timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
                 }
             }
@@ -2414,8 +3105,8 @@ end)()
 local UI = (function()
 -- src/modules/ui.lua
 --[[
-    Blox Fruits UI Module - Redz Hub Style (Delta Mobile v2.3 Patched)
-    - Persists Config to DeltaBlox_Config.json + Server Sort (Asc/Desc) & Reset Config buttons
+    Blox Fruits UI Module - Redz Hub Style (Delta Mobile v2.4 Patched)
+    - Folder-isolated Config (DeltaBloxFruits/DeltaBlox_Config.json) + Inspect Remotes button
     - gethui() -> CoreGui -> PlayerGui safe parenting chain
     - 3-state Fruit Filter cycler (RareOnly -> MythicalOnly -> All) synced with NotifyAllFruits
     - Non-blocking Scan Now with debounce & live-instance position TP resolution
@@ -2693,7 +3384,7 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
     Title.Position = UDim2.new(0, 24, 0, 0)
     Title.BackgroundTransparency = 1
     Title.Font = Enum.Font.GothamBold
-    Title.Text = "REDZ STYLE • BLOX FRUITS FINDER v2.3"
+    Title.Text = "REDZ STYLE • BLOX FRUITS FINDER v2.4"
     Title.TextColor3 = C_TEXT
     Title.TextSize = 12
     Title.TextTruncate = Enum.TextTruncate.AtEnd
@@ -3092,7 +3783,7 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
         saveConfig()
     end)
 
-    local _, setRemoteToggleUI = createToggle(tabFilters, "📡 Read-Only Elite Progress Remote", Config.UseRemoteCheck, function(val)
+    local _, setRemoteToggleUI = createToggle(tabFilters, "📡 Read-Only Elite Progress (Sea 3)", Config.UseRemoteCheck, function(val)
         Config.UseRemoteCheck = val
         saveConfig()
     end)
@@ -3100,6 +3791,28 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
     local _, setSoundToggleUI = createToggle(tabFilters, "🔔 Sound Alert on Detection", Config.SoundAlert, function(val)
         Config.SoundAlert = val
         saveConfig()
+    end)
+
+    createButton(tabFilters, "🔍 Inspect Remotes (Read-Only)", Color3.fromRGB(48, 60, 82), function()
+        if not (Detector and Detector.InspectRemotes) then
+            Utils.Notify("Remote Inspector", "Inspector module unavailable.", 3)
+            return
+        end
+        local info, report = Detector.InspectRemotes(Utils)
+        if report then
+            print(report)
+            local copied = Utils.SetClipboard and Utils.SetClipboard(report) or false
+            local commTxt = (info and info.CommFFound) and "Found" or "Missing"
+            local rCount = (info and info.RemotesCount) or 0
+            local nCount = (info and info.NetCount) or 0
+            Utils.Notify(
+                "Remote Report (Read-Only)",
+                string.format("CommF_: %s | Remotes: %d | Net: %d%s", commTxt, rCount, nCount, copied and " (Copied)" or " (Check Console)"),
+                5
+            )
+        else
+            Utils.Notify("Remote Inspector", tostring(info or "Failed"), 3)
+        end
     end)
 
     -- ==========================================
@@ -3218,7 +3931,7 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
         filterBtn.Text = filterLabels[currentMode]
         filterBtn.BackgroundColor3 = filterColors[currentMode]
         sortBtn.Text = sortButtonText()
-        Utils.Notify("Config Reset", "Defaults restored & DeltaBlox_Config.json cleared.", 4)
+        Utils.Notify("Config Reset", "Defaults restored & DeltaBloxFruits/ config cleared.", 4)
     end
 
     -- ==========================================
@@ -3513,28 +4226,32 @@ return UI
 end)()
 
 -----------------------------------------------------------------------
--- SECTION 8: STARTUP & INITIALIZATION
+-- SECTION 8: STARTUP & INITIALIZATION (AUTO-BUNDLED v2.4)
 -----------------------------------------------------------------------
+if Utils.SnapshotConfig and Utils.SetDefaultConfig then
+    Utils.SetDefaultConfig(Utils.SnapshotConfig(Config))
+end
+if Utils.LoadConfig then
+    Utils.LoadConfig(Config)
+end
+if Utils.CleanupRootDuplicates then
+    local cleanup = Utils.CleanupRootDuplicates()
+    if cleanup and (#cleanup.Migrated > 0 or #cleanup.DeletedDuplicates > 0) then
+        Utils.Notify(
+            "Storage Cleaned",
+            string.format("Folder %s/: %d moved, %d root dup(s) deleted.",
+                tostring(cleanup.Folder or "DeltaBloxFruits"), #cleanup.Migrated, #cleanup.DeletedDuplicates),
+            4
+        )
+    end
+end
+
 Session.Hop = Hop
+local uiInstance = UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, function()
+    Session.Destroy()
+end)
 
-local function Init()
-    if Utils.SnapshotConfig and Utils.SetDefaultConfig then
-        Utils.SetDefaultConfig(Utils.SnapshotConfig(Config))
-    end
-    if Utils.LoadConfig then
-        Utils.LoadConfig(Config)
-    end
-
-    Utils.Notify("Delta Blox Fruits", "Starting Redz Style Finder v2.3...", 3)
-
-    local uiInstance = UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, function()
-        Session.Destroy()
-    end)
-    if not uiInstance then
-        warn("[DeltaBlox] UI failed to initialize. Aborting startup.")
-        Session.Destroy()
-        return
-    end
+if uiInstance then
     Session.UI = uiInstance
     Session.ScreenGui = uiInstance.ScreenGui
 
@@ -3556,21 +4273,21 @@ local function Init()
         Session.Spawn(function()
             task.wait(2)
             if not Session.Alive then return end
-            local initialScan = Detector.ScanAll(Config, Constants, Utils)
+            local res = Detector.ScanAll(Config, Constants, Utils)
             if not Session.Alive then return end
-            UI.HandleScanResults(initialScan, Config, Constants, Utils, Notifier)
+            UI.HandleScanResults(res, Config, Constants, Utils, Notifier)
             if uiInstance.TabLive and uiInstance.TabLive.Parent then
-                UI.RenderLiveResults(uiInstance.TabLive, initialScan, Config, Constants, Utils)
+                UI.RenderLiveResults(uiInstance.TabLive, res, Config, Constants, Utils)
             end
         end)
     end
 
     if WAS_RESTART then
-        Utils.Notify("Restarted ✅", "Old instance removed, v2.3 running.", 4)
-        print("[DeltaBlox] Re-executed cleanly.")
+        Utils.Notify("Restarted ✅", "Previous instance removed, v2.4 running.", 4)
+    else
+        Utils.Notify("Delta Blox Fruits", "Standalone bundle loaded (v2.4)!", 3)
     end
-
-    print("[DeltaBlox] Blox Fruits Finder v2.3 initialized!")
+    print("[DeltaBlox] Standalone bundle v2.4 ready. Storage: " .. tostring(Utils.GetDataFolder and Utils.GetDataFolder() or "DeltaBloxFruits"))
+else
+    warn("[DeltaBlox] UI failed to initialize.")
 end
-
-Init()

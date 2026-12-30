@@ -1,6 +1,6 @@
 --[[
     ===================================================================
-    REDZ STYLE BLOX FRUITS FINDER & SERVER HOPPER - MAIN ENTRY LOADER (v2.3)
+    REDZ STYLE BLOX FRUITS FINDER & SERVER HOPPER - MAIN ENTRY LOADER (v2.4)
     ===================================================================
     - Repository: slam27893-del/Script
     - Executor: Delta Mobile (Android / iOS) & PC Compatible
@@ -223,7 +223,7 @@ end
 local StartBundle
 
 local function Start()
-    print("[DeltaBlox] Bootstrapping Blox Fruits Finder v2.3...")
+    print("[DeltaBlox] Bootstrapping Blox Fruits Finder v2.4...")
 
     local Constants = loadModule("src/core/constants.lua")
     local Utils = loadModule("src/core/utils.lua")
@@ -244,8 +244,19 @@ local function Start()
         if Utils.LoadConfig then
             Utils.LoadConfig(Config)
         end
+        if Utils.CleanupRootDuplicates then
+            local cleanup = Utils.CleanupRootDuplicates()
+            if cleanup and ( #cleanup.Migrated > 0 or #cleanup.DeletedDuplicates > 0 ) then
+                Utils.Notify(
+                    "Storage Cleaned",
+                    string.format("Folder %s/: %d moved, %d root dup(s) deleted.",
+                        tostring(cleanup.Folder or "DeltaBloxFruits"), #cleanup.Migrated, #cleanup.DeletedDuplicates),
+                    4
+                )
+            end
+        end
 
-        Utils.Notify("Delta Blox Fruits", "Modules loaded (v2.3)!", 3)
+        Utils.Notify("Delta Blox Fruits", "Modules loaded (v2.4)!", 3)
         local uiInstance = UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, function()
             Session.Destroy()
         end)
@@ -285,7 +296,7 @@ local function Start()
         end
 
         if wasRestart then
-            Utils.Notify("Restarted ✅", "Previous instance removed, v2.3 running.", 4)
+            Utils.Notify("Restarted ✅", "Previous instance removed, v2.4 running.", 4)
         end
         print("[MainLoader] Modular initialization complete.")
     else
