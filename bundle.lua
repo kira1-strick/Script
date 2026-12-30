@@ -333,106 +333,106 @@ Constants.SpecialColors = {
 
 Constants.Fruits = {
     -- Mythical (5)
-    ["Kitsune"] = { Rarity = 5, Price = 8000000, Arabic = "كيتسوني" },
-    ["Dragon"] = { Rarity = 5, Price = 5000000, Arabic = "تنين" },
-    ["Leopard"] = { Rarity = 5, Price = 5000000, Arabic = "فهد (ليوبارد)" },
-    ["Yeti"] = { Rarity = 5, Price = 5000000, Arabic = "يتي" },
-    ["Gas"] = { Rarity = 5, Price = 4200000, Arabic = "غاز" },
-    ["T-Rex"] = { Rarity = 5, Price = 2700000, Arabic = "تي ريكس" },
-    ["Mammoth"] = { Rarity = 5, Price = 2700000, Arabic = "ماموث" },
-    ["Dough"] = { Rarity = 5, Price = 2800000, Arabic = "عجين (دو)" },
-    ["Shadow"] = { Rarity = 5, Price = 2900000, Arabic = "ظل" },
-    ["Venom"] = { Rarity = 5, Price = 3000000, Arabic = "سم (فينوم)" },
-    ["Control"] = { Rarity = 5, Price = 3200000, Arabic = "تحكم (كنترول)" },
-    ["Spirit"] = { Rarity = 5, Price = 3400000, Arabic = "روح (سبيريت)" },
-    ["Gravity"] = { Rarity = 5, Price = 2500000, Arabic = "جاذبية" },
+    ["Kitsune"] = { Rarity = 5, Price = 8000000, Arabic = "Kitsune" },
+    ["Dragon"] = { Rarity = 5, Price = 5000000, Arabic = "Dragon" },
+    ["Leopard"] = { Rarity = 5, Price = 5000000, Arabic = "Leopard" },
+    ["Yeti"] = { Rarity = 5, Price = 5000000, Arabic = "Yeti" },
+    ["Gas"] = { Rarity = 5, Price = 4200000, Arabic = "Gas" },
+    ["T-Rex"] = { Rarity = 5, Price = 2700000, Arabic = "T-Rex" },
+    ["Mammoth"] = { Rarity = 5, Price = 2700000, Arabic = "Mammoth" },
+    ["Dough"] = { Rarity = 5, Price = 2800000, Arabic = "Dough" },
+    ["Shadow"] = { Rarity = 5, Price = 2900000, Arabic = "Shadow" },
+    ["Venom"] = { Rarity = 5, Price = 3000000, Arabic = "Venom" },
+    ["Control"] = { Rarity = 5, Price = 3200000, Arabic = "Control" },
+    ["Spirit"] = { Rarity = 5, Price = 3400000, Arabic = "Spirit" },
+    ["Gravity"] = { Rarity = 5, Price = 2500000, Arabic = "Gravity" },
 
     -- Legendary (4)
-    ["Blizzard"] = { Rarity = 4, Price = 2400000, Arabic = "عاصفة ثلجية" },
-    ["Pain"] = { Rarity = 4, Price = 2300000, Arabic = "ألم (بين)" },
-    ["Sound"] = { Rarity = 4, Price = 1700000, Arabic = "صوت" },
-    ["Phoenix"] = { Rarity = 4, Price = 1800000, Arabic = "عنقاء (فينيكس)" },
-    ["Portal"] = { Rarity = 4, Price = 1900000, Arabic = "بوابة (بورتال)" },
-    ["Rumble"] = { Rarity = 4, Price = 2100000, Arabic = "رعد (رامبل)" },
-    ["Spider"] = { Rarity = 4, Price = 1500000, Arabic = "عنكبوت" },
-    ["Love"] = { Rarity = 4, Price = 1300000, Arabic = "حب" },
-    ["Buddha"] = { Rarity = 4, Price = 1200000, Arabic = "بوذا" },
-    ["Quake"] = { Rarity = 4, Price = 1000000, Arabic = "زلزال (كويك)" },
-    ["Magma"] = { Rarity = 4, Price = 850000, Arabic = "حمم (ماقما)" },
+    ["Blizzard"] = { Rarity = 4, Price = 2400000, Arabic = "Blizzard" },
+    ["Pain"] = { Rarity = 4, Price = 2300000, Arabic = "Pain" },
+    ["Sound"] = { Rarity = 4, Price = 1700000, Arabic = "Sound" },
+    ["Phoenix"] = { Rarity = 4, Price = 1800000, Arabic = "Phoenix" },
+    ["Portal"] = { Rarity = 4, Price = 1900000, Arabic = "Portal" },
+    ["Rumble"] = { Rarity = 4, Price = 2100000, Arabic = "Rumble" },
+    ["Spider"] = { Rarity = 4, Price = 1500000, Arabic = "Spider" },
+    ["Love"] = { Rarity = 4, Price = 1300000, Arabic = "Love" },
+    ["Buddha"] = { Rarity = 4, Price = 1200000, Arabic = "Buddha" },
+    ["Quake"] = { Rarity = 4, Price = 1000000, Arabic = "Quake" },
+    ["Magma"] = { Rarity = 4, Price = 850000, Arabic = "Magma" },
 
     -- Rare (3)
-    ["Ghost"] = { Rarity = 3, Price = 940000, Arabic = "شبح" },
-    ["Barrier"] = { Rarity = 3, Price = 800000, Arabic = "حاجز" },
-    ["Rubber"] = { Rarity = 3, Price = 750000, Arabic = "مطاط" },
-    ["Light"] = { Rarity = 3, Price = 650000, Arabic = "ضوء" },
-    ["Diamond"] = { Rarity = 3, Price = 600000, Arabic = "ألماس" },
+    ["Ghost"] = { Rarity = 3, Price = 940000, Arabic = "Ghost" },
+    ["Barrier"] = { Rarity = 3, Price = 800000, Arabic = "Barrier" },
+    ["Rubber"] = { Rarity = 3, Price = 750000, Arabic = "Rubber" },
+    ["Light"] = { Rarity = 3, Price = 650000, Arabic = "Light" },
+    ["Diamond"] = { Rarity = 3, Price = 600000, Arabic = "Diamond" },
 
     -- Uncommon (2)
-    ["Dark"] = { Rarity = 2, Price = 500000, Arabic = "ظلام" },
-    ["Sand"] = { Rarity = 2, Price = 420000, Arabic = "رمل" },
-    ["Ice"] = { Rarity = 2, Price = 350000, Arabic = "ثلج" },
-    ["Falcon"] = { Rarity = 2, Price = 300000, Arabic = "صقر" },
-    ["Flame"] = { Rarity = 2, Price = 250000, Arabic = "نار" },
-    ["Spike"] = { Rarity = 2, Price = 180000, Arabic = "أشواك" },
+    ["Dark"] = { Rarity = 2, Price = 500000, Arabic = "Dark" },
+    ["Sand"] = { Rarity = 2, Price = 420000, Arabic = "Sand" },
+    ["Ice"] = { Rarity = 2, Price = 350000, Arabic = "Ice" },
+    ["Falcon"] = { Rarity = 2, Price = 300000, Arabic = "Falcon" },
+    ["Flame"] = { Rarity = 2, Price = 250000, Arabic = "Flame" },
+    ["Spike"] = { Rarity = 2, Price = 180000, Arabic = "Spike" },
 
     -- Common (1)
-    ["Smoke"] = { Rarity = 1, Price = 100000, Arabic = "دخان" },
-    ["Bomb"] = { Rarity = 1, Price = 80000, Arabic = "قنبلة" },
-    ["Spring"] = { Rarity = 1, Price = 60000, Arabic = "زنبرك" },
-    ["Chop"] = { Rarity = 1, Price = 30000, Arabic = "تقطيع" },
-    ["Spin"] = { Rarity = 1, Price = 7500, Arabic = "دوران" },
-    ["Rocket"] = { Rarity = 1, Price = 5000, Arabic = "صاروخ" },
+    ["Smoke"] = { Rarity = 1, Price = 100000, Arabic = "Smoke" },
+    ["Bomb"] = { Rarity = 1, Price = 80000, Arabic = "Bomb" },
+    ["Spring"] = { Rarity = 1, Price = 60000, Arabic = "Spring" },
+    ["Chop"] = { Rarity = 1, Price = 30000, Arabic = "Chop" },
+    ["Spin"] = { Rarity = 1, Price = 7500, Arabic = "Spin" },
+    ["Rocket"] = { Rarity = 1, Price = 5000, Arabic = "Rocket" },
 }
 
 Constants.EliteBosses = {
-    ["Urban"] = { Sea = 3, Title = "Urban the Elite Pirate", Arabic = "أوربان (إيليت)" },
-    ["Deandre"] = { Sea = 3, Title = "Deandre the Elite Pirate", Arabic = "دياندري (إيليت)" },
-    ["Diablo"] = { Sea = 3, Title = "Diablo the Elite Pirate", Arabic = "ديابلو (إيليت)" },
+    ["Urban"] = { Sea = 3, Title = "Urban the Elite Pirate", Arabic = "Urban" },
+    ["Deandre"] = { Sea = 3, Title = "Deandre the Elite Pirate", Arabic = "Deandre" },
+    ["Diablo"] = { Sea = 3, Title = "Diablo the Elite Pirate", Arabic = "Diablo" },
 }
 
 Constants.SpecialBosses = {
     -- Sea 3
-    ["rip_indra"] = { Sea = 3, Tier = "Raid", Arabic = "ريب إندرا" },
-    ["rip_indra (True Form)"] = { Sea = 3, Tier = "Raid", Arabic = "ريب إندرا (الشكل الحقيقي)" },
-    ["Dough King"] = { Sea = 3, Tier = "Raid", Arabic = "ملك العجين (دو كينغ)" },
-    ["Cake Prince"] = { Sea = 3, Tier = "Special", Arabic = "أمير الكعك" },
-    ["Soul Reaper"] = { Sea = 3, Tier = "Special", Arabic = "حاصد الأرواح" },
-    ["Cake Queen"] = { Sea = 3, Tier = "Boss", Arabic = "ملكة الكعك" },
-    ["Beautiful Pirate"] = { Sea = 3, Tier = "Boss", Arabic = "القرصان الجميل" },
-    ["Captain Elephant"] = { Sea = 3, Tier = "Boss", Arabic = "القائد الفيل" },
-    ["Stone"] = { Sea = 3, Tier = "Boss", Arabic = "ستون" },
-    ["Island Empress"] = { Sea = 3, Tier = "Boss", Arabic = "إمبراطورة الجزيرة" },
-    ["Kilo Admiral"] = { Sea = 3, Tier = "Boss", Arabic = "أدميرال الكيلو" },
+    ["rip_indra"] = { Sea = 3, Tier = "Raid", Arabic = "rip_indra" },
+    ["rip_indra (True Form)"] = { Sea = 3, Tier = "Raid", Arabic = "rip_indra (True Form)" },
+    ["Dough King"] = { Sea = 3, Tier = "Raid", Arabic = "Dough King" },
+    ["Cake Prince"] = { Sea = 3, Tier = "Special", Arabic = "Cake Prince" },
+    ["Soul Reaper"] = { Sea = 3, Tier = "Special", Arabic = "Soul Reaper" },
+    ["Cake Queen"] = { Sea = 3, Tier = "Boss", Arabic = "Cake Queen" },
+    ["Beautiful Pirate"] = { Sea = 3, Tier = "Boss", Arabic = "Beautiful Pirate" },
+    ["Captain Elephant"] = { Sea = 3, Tier = "Boss", Arabic = "Captain Elephant" },
+    ["Stone"] = { Sea = 3, Tier = "Boss", Arabic = "Stone" },
+    ["Island Empress"] = { Sea = 3, Tier = "Boss", Arabic = "Island Empress" },
+    ["Kilo Admiral"] = { Sea = 3, Tier = "Boss", Arabic = "Kilo Admiral" },
 
     -- Sea 2
-    ["Darkbeard"] = { Sea = 2, Tier = "Raid", Arabic = "اللحية السوداء (دارك بيرد)" },
-    ["Cursed Captain"] = { Sea = 2, Tier = "Special", Arabic = "القبطان الملعون" },
-    ["Order"] = { Sea = 2, Tier = "Raid", Arabic = "أوردر (لاو)" },
-    ["Don Swan"] = { Sea = 2, Tier = "Boss", Arabic = "دون سوان (دوفلامينغو)" },
-    ["Tide Keeper"] = { Sea = 2, Tier = "Boss", Arabic = "حارس المد" },
-    ["Awakened Ice Admiral"] = { Sea = 2, Tier = "Boss", Arabic = "أدميرال الجليد الموقظ" },
-    ["Smoke Admiral"] = { Sea = 2, Tier = "Boss", Arabic = "أدميرال الدخان" },
-    ["Fajita"] = { Sea = 2, Tier = "Boss", Arabic = "فوجيتورا (فاجيتا)" },
-    ["Jeremy"] = { Sea = 2, Tier = "Boss", Arabic = "جيريمي (بيلامي)" },
-    ["Diamond"] = { Sea = 2, Tier = "Boss", Arabic = "دايموند" },
+    ["Darkbeard"] = { Sea = 2, Tier = "Raid", Arabic = "Darkbeard" },
+    ["Cursed Captain"] = { Sea = 2, Tier = "Special", Arabic = "Cursed Captain" },
+    ["Order"] = { Sea = 2, Tier = "Raid", Arabic = "Order" },
+    ["Don Swan"] = { Sea = 2, Tier = "Boss", Arabic = "Don Swan" },
+    ["Tide Keeper"] = { Sea = 2, Tier = "Boss", Arabic = "Tide Keeper" },
+    ["Awakened Ice Admiral"] = { Sea = 2, Tier = "Boss", Arabic = "Awakened Ice Admiral" },
+    ["Smoke Admiral"] = { Sea = 2, Tier = "Boss", Arabic = "Smoke Admiral" },
+    ["Fajita"] = { Sea = 2, Tier = "Boss", Arabic = "Fajita" },
+    ["Jeremy"] = { Sea = 2, Tier = "Boss", Arabic = "Jeremy" },
+    ["Diamond"] = { Sea = 2, Tier = "Boss", Arabic = "Diamond" },
 
     -- Sea 1
-    ["Saber Expert"] = { Sea = 1, Tier = "Special", Arabic = "خبير السيوف (شانكس)" },
-    ["The Saw"] = { Sea = 1, Tier = "Special", Arabic = "المنشار (آرلونغ)" },
-    ["Greybeard"] = { Sea = 1, Tier = "Raid", Arabic = "اللحية البيضاء" },
-    ["The Gorilla King"] = { Sea = 1, Tier = "Boss", Arabic = "ملك الغوريلا" },
-    ["Bobby"] = { Sea = 1, Tier = "Boss", Arabic = "بوبي (باجي)" },
-    ["Yeti"] = { Sea = 1, Tier = "Boss", Arabic = "اليتي" },
-    ["Mob Leader"] = { Sea = 1, Tier = "Boss", Arabic = "زعيم العصابة" },
-    ["Vice Admiral"] = { Sea = 1, Tier = "Boss", Arabic = "نائب الأدميرال" },
-    ["Warden"] = { Sea = 1, Tier = "Boss", Arabic = "السجان" },
-    ["Chief Warden"] = { Sea = 1, Tier = "Boss", Arabic = "رئيس السجانين" },
-    ["Swan"] = { Sea = 1, Tier = "Boss", Arabic = "سوان" },
-    ["Magma Admiral"] = { Sea = 1, Tier = "Boss", Arabic = "أدميرال الماغما" },
-    ["Fishman Lord"] = { Sea = 1, Tier = "Boss", Arabic = "سيد البرمائيين" },
-    ["Wysper"] = { Sea = 1, Tier = "Boss", Arabic = "وايبر" },
-    ["Thunder God"] = { Sea = 1, Tier = "Boss", Arabic = "إينيل (إله الرعد)" },
-    ["Cyborg"] = { Sea = 1, Tier = "Boss", Arabic = "فرانكي (سايبورغ)" },
+    ["Saber Expert"] = { Sea = 1, Tier = "Special", Arabic = "Saber Expert" },
+    ["The Saw"] = { Sea = 1, Tier = "Special", Arabic = "The Saw" },
+    ["Greybeard"] = { Sea = 1, Tier = "Raid", Arabic = "Greybeard" },
+    ["The Gorilla King"] = { Sea = 1, Tier = "Boss", Arabic = "The Gorilla King" },
+    ["Bobby"] = { Sea = 1, Tier = "Boss", Arabic = "Bobby" },
+    ["Yeti"] = { Sea = 1, Tier = "Boss", Arabic = "Yeti" },
+    ["Mob Leader"] = { Sea = 1, Tier = "Boss", Arabic = "Mob Leader" },
+    ["Vice Admiral"] = { Sea = 1, Tier = "Boss", Arabic = "Vice Admiral" },
+    ["Warden"] = { Sea = 1, Tier = "Boss", Arabic = "Warden" },
+    ["Chief Warden"] = { Sea = 1, Tier = "Boss", Arabic = "Chief Warden" },
+    ["Swan"] = { Sea = 1, Tier = "Boss", Arabic = "Swan" },
+    ["Magma Admiral"] = { Sea = 1, Tier = "Boss", Arabic = "Magma Admiral" },
+    ["Fishman Lord"] = { Sea = 1, Tier = "Boss", Arabic = "Fishman Lord" },
+    ["Wysper"] = { Sea = 1, Tier = "Boss", Arabic = "Wysper" },
+    ["Thunder God"] = { Sea = 1, Tier = "Boss", Arabic = "Thunder God" },
+    ["Cyborg"] = { Sea = 1, Tier = "Boss", Arabic = "Cyborg" },
 }
 
 Constants.FullMoonAssetIds = {
@@ -992,12 +992,12 @@ function Notifier.TestWebhook(webhookUrl)
         username = "Delta Blox Fruits Finder",
         embeds = {
             {
-                title = "✅ تم ربط الويب هوك بنجاح!",
-                description = "سكربت Delta شغال ومتصل بسيرفرك في الديسكورد.\nسوف تتلقى إشعارات فورية عند العثور على فواكه نادرة، بوسات، أو جزر الميراج!",
+                title = "✅ Webhook connected successfully!",
+                description = "Delta script is running and connected to your Discord server.\nYou will receive instant notifications when rare fruits, bosses, or Mirage Island are found!",
                 color = 0x2ECC71,
                 fields = {
-                    { name = "🌊 البحر (Sea)", value = tostring(Utils.GetCurrentSea()), inline = true },
-                    { name = "🆔 Job ID السيرفر الحالي", value = string.format("`%s`", tostring(game.JobId)), inline = true },
+                    { name = "🌊 Sea", value = tostring(Utils.GetCurrentSea()), inline = true },
+                    { name = "🆔 Current Server Job ID", value = string.format("`%s`", tostring(game.JobId)), inline = true },
                 },
                 footer = { text = "Delta Blox Fruits Finder • Redz Style" },
                 timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
@@ -1015,7 +1015,7 @@ function Notifier.NotifyFruit(fruit)
     local color = Constants.RarityColors[fruit.Rarity] or 0xE67E22
 
     if Config.NotifyInGame then
-        Utils.Notify("🍎 فاكهة مرسبنة: " .. fruit.Name, "الندرة: " .. fruit.RarityName .. " (" .. fruit.Arabic .. ")", 7)
+        Utils.Notify("🍎 Fruit spawned: " .. fruit.Name, "Rarity: " .. fruit.RarityName .. " (" .. fruit.Arabic .. ")", 7)
     end
     if Config.SoundAlert then
         Utils.PlayAlertSound()
@@ -1024,18 +1024,18 @@ function Notifier.NotifyFruit(fruit)
     if Config.WebhookEnabled and Config.WebhookURL and Config.WebhookURL ~= "" then
         local payload = {
             username = "Delta Fruit Finder",
-            content = "@everyone 🚨 **تم العثور على فاكهة نادرة في السيرفر!**",
+            content = "@everyone 🚨 **A rare fruit has been found in the server!**",
             embeds = {
                 {
-                    title = string.format("🍇 فاكهة: %s (%s)", fruit.Name, fruit.Arabic),
-                    description = string.format("**الندرة:** `%s` (مستوى %d/5)\n**السعر:** $%s Beli\n**المسافة الحالية:** %d متر",
+                    title = string.format("🍇 Fruit: %s (%s)", fruit.Name, fruit.Arabic),
+                    description = string.format("**Rarity:** `%s` (Level %d/5)\n**Price:** $%s Beli\n**Current distance:** %d meters",
                         fruit.RarityName, fruit.Rarity, tostring(fruit.Price), fruit.Distance or 0),
                     color = color,
                     fields = {
-                        { name = "🌊 البحر (Sea)", value = seaName, inline = true },
-                        { name = "👥 عدد اللاعبين", value = string.format("%d / 12", playerCount), inline = true },
+                        { name = "🌊 Sea", value = seaName, inline = true },
+                        { name = "👥 Players", value = string.format("%d / 12", playerCount), inline = true },
                         { name = "🆔 Server JobId", value = string.format("```%s```", tostring(game.JobId)), inline = false },
-                        { name = "⚡ كود الدخول للحساب الأساسي (Roblox Console / Executor):", value = string.format("```lua\n%s\n```", joinScript), inline = false },
+                        { name = "⚡ Main account join code (Roblox Console / Executor):", value = string.format("```lua\n%s\n```", joinScript), inline = false },
                     },
                     footer = { text = "Delta Blox Fruits Finder • Redz Hub Edition" },
                     timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
@@ -1054,7 +1054,7 @@ function Notifier.NotifyBoss(boss)
     local color = (boss.Type == "Elite") and Constants.SpecialColors.Elite or Constants.SpecialColors.Boss
 
     if Config.NotifyInGame then
-        Utils.Notify("👑 رصد بوس: " .. boss.Name, "النوع: " .. boss.Type .. " | صحته: " .. tostring(boss.HealthPercent) .. "%", 6)
+        Utils.Notify("👑 Boss detected: " .. boss.Name, "Type: " .. boss.Type .. " | Health: " .. tostring(boss.HealthPercent) .. "%", 6)
     end
     if Config.SoundAlert then
         Utils.PlayAlertSound()
@@ -1063,18 +1063,18 @@ function Notifier.NotifyBoss(boss)
     if Config.WebhookEnabled and Config.WebhookURL and Config.WebhookURL ~= "" then
         local payload = {
             username = "Delta Boss Finder",
-            content = "⚔️ **تم رصد بوس في السيرفر!**",
+            content = "⚔️ **A boss has been detected in the server!**",
             embeds = {
                 {
-                    title = string.format("👑 البوس: %s (%s)", boss.Name, boss.Arabic or boss.Name),
-                    description = string.format("**النوع:** `%s`\n**الصحة:** %d / %d (%d%%)",
+                    title = string.format("👑 Boss: %s (%s)", boss.Name, boss.Arabic or boss.Name),
+                    description = string.format("**Type:** `%s`\n**Health:** %d / %d (%d%%)",
                         boss.Type, boss.Health, boss.MaxHealth, boss.HealthPercent),
                     color = color,
                     fields = {
-                        { name = "🌊 البحر (Sea)", value = seaName, inline = true },
-                        { name = "👥 عدد اللاعبين", value = string.format("%d / 12", playerCount), inline = true },
+                        { name = "🌊 Sea", value = seaName, inline = true },
+                        { name = "👥 Players", value = string.format("%d / 12", playerCount), inline = true },
                         { name = "🆔 Server JobId", value = string.format("```%s```", tostring(game.JobId)), inline = false },
-                        { name = "⚡ كود الدخول للحساب الأساسي:", value = string.format("```lua\n%s\n```", joinScript), inline = false },
+                        { name = "⚡ Main account join code:", value = string.format("```lua\n%s\n```", joinScript), inline = false },
                     },
                     footer = { text = "Delta Blox Fruits Finder • Boss Tracker" },
                     timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
@@ -1091,23 +1091,23 @@ function Notifier.NotifyMirage(mirageData)
     local joinScript = Utils.GetJoinScript(placeId, game.JobId)
 
     if Config.NotifyInGame then
-        Utils.Notify("🏝️ جزيرة الميراج!", "تم العثور على جزيرة الميراج بالسيرفر الحالي!", 10)
+        Utils.Notify("🏝️ Mirage Island!", "Mirage Island has been found in the current server!", 10)
     end
     if Config.SoundAlert then Utils.PlayAlertSound() end
 
     if Config.WebhookEnabled and Config.WebhookURL and Config.WebhookURL ~= "" then
         local payload = {
             username = "Delta Event Finder",
-            content = "@everyone 🏝️ **حدث نادر: ظهرت جزيرة الميراج (Mirage Island)!**",
+            content = "@everyone 🏝️ **Rare event: Mirage Island has appeared!**",
             embeds = {
                 {
-                    title = "🏝️ جزيرة الميراج (Mirage Island) نشطة الآن!",
-                    description = "الجزيرة موجودة حالياً بالخريطة، جاهزة لسحب مقبض Race V4 والتروس!",
+                    title = "🏝️ Mirage Island is now active!",
+                    description = "The island is currently on the map, ready for the Race V4 lever and gears!",
                     color = Constants.SpecialColors.Mirage,
                     fields = {
-                        { name = "🌊 البحر", value = seaName, inline = true },
+                        { name = "🌊 Sea", value = seaName, inline = true },
                         { name = "🆔 Job ID", value = string.format("```%s```", tostring(game.JobId)), inline = false },
-                        { name = "⚡ كود الدخول للحساب الأساسي:", value = string.format("```lua\n%s\n```", joinScript), inline = false },
+                        { name = "⚡ Main account join code:", value = string.format("```lua\n%s\n```", joinScript), inline = false },
                     },
                     footer = { text = "Delta Blox Fruits Finder • Mirage Detector" },
                     timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
@@ -1123,22 +1123,22 @@ function Notifier.NotifyFullMoon(moonData)
     local joinScript = Utils.GetJoinScript(placeId, game.JobId)
 
     if Config.NotifyInGame then
-        Utils.Notify("🌕 قمر كامل (Full Moon)!", "القمر مكتمل 100% في السيرفر الحالي!", 10)
+        Utils.Notify("🌕 Full Moon!", "The moon is at 100% in the current server!", 10)
     end
     if Config.SoundAlert then Utils.PlayAlertSound() end
 
     if Config.WebhookEnabled and Config.WebhookURL and Config.WebhookURL ~= "" then
         local payload = {
             username = "Delta Event Finder",
-            content = "🌕 **اكتمال القمر (Full Moon 100%) في السيرفر!**",
+            content = "🌕 **Full Moon (100%) is active in the server!**",
             embeds = {
                 {
-                    title = "🌕 اكتمال القمر (Full Moon Active)",
-                    description = "ذروة اكتمال القمر جاهزة لتجارب Race V4 وسحب المقبض في الميراج!",
+                    title = "🌕 Full Moon Active",
+                    description = "The full moon is ready for Race V4 trials and pulling the lever on Mirage Island!",
                     color = Constants.SpecialColors.FullMoon,
                     fields = {
                         { name = "🆔 Job ID", value = string.format("```%s```", tostring(game.JobId)), inline = false },
-                        { name = "⚡ كود الدخول المباشر:", value = string.format("```lua\n%s\n```", joinScript), inline = false },
+                        { name = "⚡ Direct join code:", value = string.format("```lua\n%s\n```", joinScript), inline = false },
                     },
                     footer = { text = "Delta Blox Fruits Finder • Full Moon Detector" },
                     timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
@@ -1154,22 +1154,22 @@ function Notifier.NotifySwordDealer(dealerData)
     local joinScript = Utils.GetJoinScript(placeId, game.JobId)
 
     if Config.NotifyInGame then
-        Utils.Notify("⚔️ بائع السيوف الأسطوري!", "Legendary Sword Dealer متواجد في البحر الثاني!", 8)
+        Utils.Notify("⚔️ Legendary Sword Dealer!", "The Legendary Sword Dealer is available in the Second Sea!", 8)
     end
     if Config.SoundAlert then Utils.PlayAlertSound() end
 
     if Config.WebhookEnabled and Config.WebhookURL and Config.WebhookURL ~= "" then
         local payload = {
             username = "Delta Event Finder",
-            content = "⚔️ **بائع السيوف الأسطوري متواجد في السيرفر (Sea 2)!**",
+            content = "⚔️ **Legendary Sword Dealer is in the server (Sea 2)!**",
             embeds = {
                 {
-                    title = "⚔️ Legendary Sword Dealer رُصد في Sea 2",
-                    description = "البائع موجود لبيع أحد السيوف الأسطورية (Shisui, Wando, Saddi)!",
+                    title = "⚔️ Legendary Sword Dealer detected in Sea 2",
+                    description = "The dealer is selling one of the legendary swords (Shisui, Wando, Saddi)!",
                     color = Constants.SpecialColors.SwordDealer,
                     fields = {
                         { name = "🆔 Job ID", value = string.format("```%s```", tostring(game.JobId)), inline = false },
-                        { name = "⚡ كود الدخول للحساب الأساسي:", value = string.format("```lua\n%s\n```", joinScript), inline = false },
+                        { name = "⚡ Main account join code:", value = string.format("```lua\n%s\n```", joinScript), inline = false },
                     },
                     footer = { text = "Delta Blox Fruits Finder • Sword Dealer" },
                     timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
@@ -1267,7 +1267,7 @@ function Hop.TeleportToJobId(placeId, targetJobId)
     visitedServers[targetJobId] = true
     saveHistory()
 
-    Utils.Notify("Delta Hopper", "جاري الانتقال للسيرفر: " .. string.sub(targetJobId, 1, 8) .. "...", 4)
+    Utils.Notify("Delta Hopper", "Joining server: " .. string.sub(targetJobId, 1, 8) .. "...", 4)
     local success, err = pcall(function()
         TeleportService:TeleportToPlaceInstance(placeId, targetJobId, player)
     end)
@@ -1279,7 +1279,7 @@ function Hop.HopOnce(placeId)
     if targetId then
         return Hop.TeleportToJobId(placeId, targetId)
     else
-        Utils.Notify("Delta Hopper", "لم يتم العثور على سيرفر متاح، إعادة المحاولة...", 3)
+        Utils.Notify("Delta Hopper", "No available server found. Retrying...", 3)
         return false, "No server found"
     end
 end
@@ -1295,7 +1295,7 @@ function Hop.StartAutoHop(placeId, scanCallback)
             if scanResult and scanResult.HasTarget and Config.AutoStayOnFind then
                 isHoppingActive = false
                 Utils.PlayAlertSound()
-                Utils.Notify("لقطة نادرة! 🎯", "تم العثور على هدف وإيقاف التنقل التلقائي لتثبيت الحساب.", 8)
+                Utils.Notify("Rare find! 🎯", "A target was found. Auto Hop has stopped to keep this server.", 8)
                 break
             end
 
@@ -1517,7 +1517,7 @@ function UI.Create()
 
     CloseBtn.MouseButton1Click:Connect(function()
         MainFrame.Visible = false
-        Utils.Notify("Delta Blox Fruits", "تم إخفاء الواجهة، اضغط على أيقونة 🍎 لإرجاعها.", 3)
+        Utils.Notify("Delta Blox Fruits", "The interface is hidden. Tap the 🍎 icon to show it again.", 3)
     end)
 
     FloatButton.MouseButton1Click:Connect(function()
@@ -1543,7 +1543,7 @@ function UI.Create()
     InfoText.Position = UDim2.new(0, 8, 0, 0)
     InfoText.BackgroundTransparency = 1
     InfoText.Font = Enum.Font.GothamMedium
-    InfoText.Text = string.format("🌊 Sea %d | 👥 اللاعبين: %d/12 | 🆔 السيرفر: %s",
+    InfoText.Text = string.format("🌊 Sea %d | 👥 Players: %d/12 | 🆔 Server: %s",
         Utils.GetCurrentSea(), #Players:GetPlayers(), string.sub(tostring(game.JobId), 1, 10) .. "...")
     InfoText.TextColor3 = C_TEXT_MUTED
     InfoText.TextSize = 11
@@ -1601,16 +1601,16 @@ function UI.Create()
         return page
     end
 
-    local tabHopper = createTab("السيرفر", "🌐", "Hopper")
-    local tabFilters = createTab("الفلاتر", "🔍", "Filters")
-    local tabWebhook = createTab("الويب هوك", "📡", "Webhook")
-    local tabLive = createTab("الفحص الحي", "📋", "Live")
+    local tabHopper = createTab("Server", "🌐", "Hopper")
+    local tabFilters = createTab("Filters", "🔍", "Filters")
+    local tabWebhook = createTab("Webhook", "📡", "Webhook")
+    local tabLive = createTab("Live Scan", "📋", "Live")
 
     local tabList = {
-        { id = "Hopper", label = "🌐 التنقل", page = tabHopper },
-        { id = "Filters", label = "🔍 الفلاتر", page = tabFilters },
-        { id = "Webhook", label = "📡 الويب هوك", page = tabWebhook },
-        { id = "Live", label = "📋 الفحص الحي", page = tabLive },
+        { id = "Hopper", label = "🌐 Server Hop", page = tabHopper },
+        { id = "Filters", label = "🔍 Filters", page = tabFilters },
+        { id = "Webhook", label = "📡 Webhook", page = tabWebhook },
+        { id = "Live", label = "📋 Live Scan", page = tabLive },
     }
 
     local function switchTab(activeId)
@@ -1711,7 +1711,7 @@ function UI.Create()
     end
 
     -- TAB 1: HOPPER
-    createToggle(tabHopper, "🚀 تنقل تلقائي بين السيرفرات (Auto Hop)", Config.AutoHop, function(val)
+    createToggle(tabHopper, "🚀 Auto Hop between servers", Config.AutoHop, function(val)
         Config.AutoHop = val
         if val then
             Hop.StartAutoHop(game.PlaceId, function()
@@ -1724,32 +1724,32 @@ function UI.Create()
         end
     end)
 
-    createToggle(tabHopper, "🛑 إيقاف التنقل عند العثور على نادر (Auto Stay)", Config.AutoStayOnFind, function(val)
+    createToggle(tabHopper, "🛑 Stop hopping when a rare item is found (Auto Stay)", Config.AutoStayOnFind, function(val)
         Config.AutoStayOnFind = val
     end)
 
-    createToggle(tabHopper, "⚡ انتقال فوري لمكان الهدف (Auto Teleport)", Config.AutoTeleport, function(val)
+    createToggle(tabHopper, "⚡ Automatically teleport to the target (Auto Teleport)", Config.AutoTeleport, function(val)
         Config.AutoTeleport = val
     end)
 
-    createButton(tabHopper, "⏩ تنقل لسيرفر جديد الآن (Hop Next)", C_ACCENT, function()
+    createButton(tabHopper, "⏩ Hop to a new server now (Hop Next)", C_ACCENT, function()
         Hop.HopOnce(game.PlaceId)
     end)
 
-    createButton(tabHopper, "📋 نسخ كود الانضمام لهذا السيرفر للحافظة", Color3.fromRGB(40, 45, 60), function()
+    createButton(tabHopper, "📋 Copy this server join code to clipboard", Color3.fromRGB(40, 45, 60), function()
         local scriptStr = Utils.GetJoinScript(game.PlaceId, game.JobId)
         Utils.SetClipboard(scriptStr)
-        Utils.Notify("تم النسخ بنجاح!", "تم نسخ كود الدخول للحافظة، يمكنك لصقه بحسابك الأساسي.", 4)
+        Utils.Notify("Copied successfully!", "The join code has been copied. You can paste it into your main account.", 4)
     end)
 
-    createButton(tabHopper, "📱 نسخ رابط الجوين للجوال (Mobile Deep Link)", Color3.fromRGB(40, 45, 60), function()
+    createButton(tabHopper, "📱 Copy mobile join link (Mobile Deep Link)", Color3.fromRGB(40, 45, 60), function()
         local linkStr = Utils.GetMobileJoinLink(game.PlaceId, game.JobId)
         Utils.SetClipboard(linkStr)
-        Utils.Notify("تم النسخ!", "تم نسخ رابط التطبيق المباشر للجوال.", 4)
+        Utils.Notify("Copied!", "The direct mobile app link has been copied.", 4)
     end)
 
     -- TAB 2: FILTERS
-    createToggle(tabFilters, "🍇 فواكه نادرة فقط (Mythical & Legendary)", (Config.FruitFilter == "RareOnly"), function(val)
+    createToggle(tabFilters, "🍇 Rare fruits only (Mythical & Legendary)", (Config.FruitFilter == "RareOnly"), function(val)
         if val then
             Config.FruitFilter = "RareOnly"
             Config.MinFruitRarity = 4
@@ -1757,31 +1757,31 @@ function UI.Create()
             Config.FruitFilter = "All"
             Config.MinFruitRarity = 1
         end
-        Utils.Notify("الفلتر", "تم تحديث فلتر الفواكه: " .. Config.FruitFilter, 3)
+        Utils.Notify("Filter", "Fruit filter updated: " .. Config.FruitFilter, 3)
     end)
 
-    createToggle(tabFilters, "👑 فحص البوسات والريد (Special Bosses)", Config.DetectRaidBosses, function(val)
+    createToggle(tabFilters, "👑 Detect bosses and raid bosses (Special Bosses)", Config.DetectRaidBosses, function(val)
         Config.DetectRaidBosses = val
         Config.DetectBosses = val
     end)
 
-    createToggle(tabFilters, "⚔️ فحص بوسات الإيليت (Urban, Deandre, Diablo)", Config.DetectEliteBosses, function(val)
+    createToggle(tabFilters, "⚔️ Detect Elite Bosses (Urban, Deandre, Diablo)", Config.DetectEliteBosses, function(val)
         Config.DetectEliteBosses = val
     end)
 
-    createToggle(tabFilters, "🏝️ فحص جزيرة الميراج (Mirage Island)", Config.DetectMirageIsland, function(val)
+    createToggle(tabFilters, "🏝️ Detect Mirage Island", Config.DetectMirageIsland, function(val)
         Config.DetectMirageIsland = val
     end)
 
-    createToggle(tabFilters, "🌕 فحص اكتمال القمر (Full Moon 100%)", Config.DetectFullMoon, function(val)
+    createToggle(tabFilters, "🌕 Detect Full Moon (100%)", Config.DetectFullMoon, function(val)
         Config.DetectFullMoon = val
     end)
 
-    createToggle(tabFilters, "🗡️ كشف بائع السيوف الأسطوري (Sea 2 Dealer)", Config.DetectSwordDealer, function(val)
+    createToggle(tabFilters, "🗡️ Detect Legendary Sword Dealer (Sea 2)", Config.DetectSwordDealer, function(val)
         Config.DetectSwordDealer = val
     end)
 
-    createToggle(tabFilters, "🔔 تشغيل رنة تنبيه صوتية عند الاكتشاف", Config.SoundAlert, function(val)
+    createToggle(tabFilters, "🔔 Play a sound alert when something is detected", Config.SoundAlert, function(val)
         Config.SoundAlert = val
     end)
 
@@ -1798,7 +1798,7 @@ function UI.Create()
     webhookBox.Position = UDim2.new(0, 8, 0, 5)
     webhookBox.BackgroundTransparency = 1
     webhookBox.Font = Enum.Font.Gotham
-    webhookBox.PlaceholderText = "الصق رابط الـ Webhook هنا..."
+    webhookBox.PlaceholderText = "Paste your Webhook URL here..."
     webhookBox.PlaceholderColor3 = C_TEXT_MUTED
     webhookBox.Text = Config.WebhookURL or ""
     webhookBox.TextColor3 = C_TEXT
@@ -1811,22 +1811,22 @@ function UI.Create()
         if #Config.WebhookURL > 10 then Config.WebhookEnabled = true end
     end)
 
-    createToggle(tabWebhook, "📡 تفعيل إرسال التنبيهات للديسكورد", Config.WebhookEnabled, function(val)
+    createToggle(tabWebhook, "📡 Enable Discord notifications", Config.WebhookEnabled, function(val)
         Config.WebhookEnabled = val
     end)
 
-    createButton(tabWebhook, "🧪 إرسال رسالة تجريبية الآن (Test Webhook)", Color3.fromRGB(46, 117, 89), function()
+    createButton(tabWebhook, "🧪 Send a test message now (Test Webhook)", Color3.fromRGB(46, 117, 89), function()
         Config.WebhookURL = webhookBox.Text
         if not Config.WebhookURL or #Config.WebhookURL < 10 then
-            Utils.Notify("خطأ", "يرجى كتابة رابط Webhook صحيح أولاً!", 4)
+            Utils.Notify("Error", "Please enter a valid Webhook URL first!", 4)
             return
         end
-        Utils.Notify("جاري الإرسال...", "يتم إرسال رسالة تجريبية للديسكورد...", 3)
+        Utils.Notify("Sending...", "A test message is being sent to Discord...", 3)
         local ok, err = Notifier.TestWebhook(Config.WebhookURL)
         if ok then
-            Utils.Notify("نجاح! 🎉", "تم إرسال التجربة بنجاح، تفقد سيرفرك بالديسكورد!", 5)
+            Utils.Notify("Success! 🎉", "Test message sent successfully. Check your Discord server!", 5)
         else
-            Utils.Notify("فشل الإرسال", "تأكد من صحة الرابط: " .. tostring(err), 5)
+            Utils.Notify("Send failed", "Check that the URL is valid: " .. tostring(err), 5)
         end
     end)
 
@@ -1842,7 +1842,7 @@ function UI.Create()
     helpLabel.Position = UDim2.new(0, 8, 0, 5)
     helpLabel.BackgroundTransparency = 1
     helpLabel.Font = Enum.Font.Gotham
-    helpLabel.Text = "💡 كيف تسوي Webhook في دقيقة:\n1. في ديسكورد، اضغط كليك يمين على قناتك واختر Edit Channel.\n2. اضغط Integrations ثم Webhooks ثم New Webhook.\n3. انسخ الرابط والصقه في الخانة فوق واضغط تجربة."
+    helpLabel.Text = "💡 How to create a Webhook in one minute:\n1. In Discord, right-click your channel and select Edit Channel.\n2. Click Integrations, then Webhooks, then New Webhook.\n3. Copy the URL, paste it into the box above, and click Test."
     helpLabel.TextColor3 = C_TEXT_MUTED
     helpLabel.TextSize = 10
     helpLabel.TextWrapped = true
@@ -1850,8 +1850,8 @@ function UI.Create()
     helpLabel.Parent = helpCard
 
     -- TAB 4: LIVE SCAN RESULTS
-    local scanNowBtn = createButton(tabLive, "🔄 فحص السيرفر الحالي الآن", C_ACCENT, function()
-        Utils.Notify("جاري الفحص...", "يتم فحص محتويات السيرفر الآن...", 2)
+    local scanNowBtn = createButton(tabLive, "🔄 Scan the current server now", C_ACCENT, function()
+        Utils.Notify("Scanning...", "Scanning the current server contents...", 2)
         local res = Detector.ScanAll()
         UI.HandleScanResults(res)
         UI.RenderLiveResults(tabLive, res)
@@ -1941,7 +1941,7 @@ function UI.RenderLiveResults(tabLive, scanResult)
         desc.Position = UDim2.new(0, 8, 0, 26)
         desc.BackgroundTransparency = 1
         desc.Font = Enum.Font.Gotham
-        desc.Text = "الندرة: " .. fruit.RarityName .. " | المسافة: " .. tostring(fruit.Distance) .. "م"
+        desc.Text = "Rarity: " .. fruit.RarityName .. " | Distance: " .. tostring(fruit.Distance) .. "m"
         desc.TextColor3 = C_TEXT_MUTED
         desc.TextSize = 10
         desc.TextXAlignment = Enum.TextXAlignment.Left
@@ -1953,7 +1953,7 @@ function UI.RenderLiveResults(tabLive, scanResult)
         tpBtn.BackgroundColor3 = C_ACCENT
         tpBtn.BorderSizePixel = 0
         tpBtn.Font = Enum.Font.GothamMedium
-        tpBtn.Text = "انتقال لها ⚡"
+        tpBtn.Text = "Teleport to it ⚡"
         tpBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
         tpBtn.TextSize = 10
         tpBtn.Parent = itemFrame
@@ -1965,7 +1965,7 @@ function UI.RenderLiveResults(tabLive, scanResult)
                 local hrp = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
                 if hrp and fruit.Position then
                     hrp.CFrame = CFrame.new(fruit.Position + Vector3.new(0, 3, 0))
-                    Utils.Notify("انتقال", "تم الانتقال إلى الفاكهة بنجاح!", 3)
+                    Utils.Notify("Teleport", "Successfully teleported to the fruit!", 3)
                 end
             end)
         end)
@@ -1996,7 +1996,7 @@ function UI.RenderLiveResults(tabLive, scanResult)
         desc.Position = UDim2.new(0, 8, 0, 26)
         desc.BackgroundTransparency = 1
         desc.Font = Enum.Font.Gotham
-        desc.Text = "النوع: " .. boss.Type .. " | الصحة: " .. tostring(boss.HealthPercent) .. "%"
+        desc.Text = "Type: " .. boss.Type .. " | Health: " .. tostring(boss.HealthPercent) .. "%"
         desc.TextColor3 = C_TEXT_MUTED
         desc.TextSize = 10
         desc.TextXAlignment = Enum.TextXAlignment.Left
@@ -2008,7 +2008,7 @@ function UI.RenderLiveResults(tabLive, scanResult)
         tpBtn.BackgroundColor3 = Color3.fromRGB(155, 89, 182)
         tpBtn.BorderSizePixel = 0
         tpBtn.Font = Enum.Font.GothamMedium
-        tpBtn.Text = "انتقال للبوس ⚔️"
+        tpBtn.Text = "Teleport to boss ⚔️"
         tpBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
         tpBtn.TextSize = 10
         tpBtn.Parent = itemFrame
@@ -2020,7 +2020,7 @@ function UI.RenderLiveResults(tabLive, scanResult)
                 local hrp = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
                 if hrp and boss.Position then
                     hrp.CFrame = CFrame.new(boss.Position + Vector3.new(0, 10, 0))
-                    Utils.Notify("انتقال", "تم الانتقال إلى موقع البوس!", 3)
+                    Utils.Notify("Teleport", "Successfully teleported to the boss location!", 3)
                 end
             end)
         end)
@@ -2040,7 +2040,7 @@ function UI.RenderLiveResults(tabLive, scanResult)
         title.Position = UDim2.new(0, 10, 0, 0)
         title.BackgroundTransparency = 1
         title.Font = Enum.Font.GothamBold
-        title.Text = "🏝️ جزيرة الميراج نشطة بالسيرفر الحالي!"
+        title.Text = "🏝️ Mirage Island is active in the current server!"
         title.TextColor3 = Color3.fromRGB(0, 255, 240)
         title.TextSize = 11
         title.TextXAlignment = Enum.TextXAlignment.Left
@@ -2061,7 +2061,7 @@ function UI.RenderLiveResults(tabLive, scanResult)
         title.Position = UDim2.new(0, 10, 0, 0)
         title.BackgroundTransparency = 1
         title.Font = Enum.Font.GothamBold
-        title.Text = "🌕 اكتمال القمر نشط (Full Moon 100%)!"
+        title.Text = "🌕 Full Moon is active (100%)!"
         title.TextColor3 = Color3.fromRGB(255, 215, 0)
         title.TextSize = 11
         title.TextXAlignment = Enum.TextXAlignment.Left
@@ -2081,7 +2081,7 @@ function UI.RenderLiveResults(tabLive, scanResult)
         emptyLabel.Position = UDim2.new(0, 10, 0, 0)
         emptyLabel.BackgroundTransparency = 1
         emptyLabel.Font = Enum.Font.Gotham
-        emptyLabel.Text = "لم يتم رصد عناصر مطابقة للفلتر في هذا السيرفر.\n(إذا كان التنقل التلقائي مفعلاً فسيتم الانتقال تلقائياً)"
+        emptyLabel.Text = "No items matching the filter were detected in this server.\n(If Auto Hop is enabled, the script will hop automatically.)"
         emptyLabel.TextColor3 = C_TEXT_MUTED
         emptyLabel.TextSize = 11
         emptyLabel.TextWrapped = true
@@ -2124,7 +2124,7 @@ end
 -- SECTION 8: STARTUP & INITIALIZATION
 -----------------------------------------------------------------------
 local function Init()
-    Utils.Notify("Delta Blox Fruits", "جاري تهيئة واجهة Redz Hub...", 3)
+    Utils.Notify("Delta Blox Fruits", "Initializing Redz Hub interface...", 3)
 
     local uiInstance = UI.Create()
     if not uiInstance then
@@ -2145,7 +2145,7 @@ local function Init()
     end)
 
     if WAS_RESTART then
-        Utils.Notify("تم إعادة التشغيل ✅", "تم حذف النسخة القديمة وتشغيل نسخة جديدة بنجاح.", 4)
+        Utils.Notify("Restarted ✅", "The old instance was removed and a new instance started successfully.", 4)
         print("[DeltaBlox] Re-executed: old instance removed, new instance running.")
     end
 
