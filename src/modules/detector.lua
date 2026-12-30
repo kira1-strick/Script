@@ -1,6 +1,13 @@
 --[[
-    Blox Fruits Detector Module
-    Scans for Fruits, Bosses (Elite, Raid, Regular), Mirage Island, Full Moon, and NPCs.
+    Blox Fruits Detector Module (v2.2 Patched)
+    - Exact-first + gated substring fruit matching (prevents Door/IceCastle/ControlPanel/non-fruit false positives)
+    - Inspects fruit attributes (OriginalName/FruitName) & only Tool/Model/BasePart direct children
+    - No Vector3.new(0,0,0) void fallback on fruits/bosses
+    - Proper boss Sea check, [Lv. ...] suffix stripping, rip_indra True Form variants, min 1% HP while alive
+    - Mirage Island & Kitsune Island across _WorldOrigin.Locations, Workspace.Map, and Workspace (returns Instance + Distance)
+    - Full Moon BoolValue .Value == true fix + verified ID 9709149431
+    - Strict Sea 2 "Legendary Sword Dealer" check (never matches ordinary sword dealers)
+    - Optional read-only CommF_ ("EliteHunter", "Progress") cached once per server JobId
 ]]
 
 local Workspace = game:GetService("Workspace")
@@ -9,276 +16,453 @@ local Players = game:GetService("Players")
 
 local Detector = {}
 
--- Helper to extract clean fruit base name
-local function cleanFruitName(rawName)
-    if not rawName then return "" end
-    local name = tostring(rawName)
-    name = name:gsub(" Fruit", "")
-    name = name:gsub("Fruit", "")
-    name = name:gsub("%s+", "")
-    return name
+local remoteCache = {
+    JobId = nil,
+    EliteProgress = nil,
+}
+
+local cachedFruitIndex = nil
+local cachedFruitsRef = nil
+
+local function getSeaFallback(Utils)
+    if Utils and Utils.GetCurrentSea then
+        return Utils.GetCurrentSea()
+    end
+    local pid = game.PlaceId
+    if pid == 2753915549 then return 1
+    elseif pid == 4442272183 then return 2
+    elseif pid == 7449423635 then return 3
+    end
+    return 0
 end
 
--- Match raw string with known fruits dictionary
-local function findFruitData(rawName, Constants)
-    local cleaned = cleanFruitName(rawName):lower()
+local function normalizeKey(str)
+    if not str then return "" end
+    local s = tostring(str):lower()
+    s = s:gsub("fruit", "")
+    s = s:gsub("[%s%-_%.,%(%)]+", "")
+    return s
+end
+
+local function stripBossSuffix(str)
+    if not str then return "" end
+    local s = tostring(str)
+    s = s:gsub("%s*%[.-%]%s*$", "")
+    s = s:gsub("^%s+", ""):gsub("%s+$", "")
+    return s
+end
+
+local function buildFruitIndex(Constants)
+    if cachedFruitIndex and cachedFruitsRef == Constants.Fruits then
+        return cachedFruitIndex
+    end
+
+    local exact = {}
+    local sortedKeys = {}
+
     for fruitName, data in pairs(Constants.Fruits) do
-        local key = fruitName:lower()
-        if cleaned == key or string.find(cleaned, key) or string.find(key, cleaned) then
-            return fruitName, data
+        local norm = normalizeKey(fruitName)
+        exact[norm] = { Name = fruitName, Data = data }
+        sortedKeys[#sortedKeys + 1] = { Norm = norm, Name = fruitName, Data = data }
+    end
+
+    if Constants.FruitAliases then
+        for alias, targetName in pairs(Constants.FruitAliases) do
+            local targetData = Constants.Fruits[targetName]
+            if targetData then
+                local normAlias = normalizeKey(alias)
+                exact[normAlias] = { Name = targetName, Data = targetData }
+                sortedKeys[#sortedKeys + 1] = { Norm = normAlias, Name = targetName, Data = targetData }
+            end
         end
     end
+
+    table.sort(sortedKeys, function(a, b)
+        return #a.Norm > #b.Norm
+    end)
+
+    cachedFruitsRef = Constants.Fruits
+    cachedFruitIndex = { Exact = exact, Sorted = sortedKeys }
+    return cachedFruitIndex
+end
+
+-- Exact match + legacy doubled name (e.g. "Dark-Dark"); substring only when allowSubstring == true
+local function findFruitData(rawName, Constants, allowSubstring)
+    local norm = normalizeKey(rawName)
+    if #norm < 3 then
+        return nil, nil
+    end
+
+    local index = buildFruitIndex(Constants)
+    local exactHit = index.Exact[norm]
+    if exactHit then
+        return exactHit.Name, exactHit.Data
+    end
+
+    -- Handle Blox Fruits legacy doubled names like "Dark-Dark" -> "darkdark"
+    if #norm >= 6 and (#norm % 2 == 0) then
+        local halfLen = #norm / 2
+        local firstHalf = string.sub(norm, 1, halfLen)
+        local secondHalf = string.sub(norm, halfLen + 1)
+        if firstHalf == secondHalf and index.Exact[firstHalf] then
+            local hit = index.Exact[firstHalf]
+            return hit.Name, hit.Data
+        end
+    end
+
+    if allowSubstring then
+        for _, entry in ipairs(index.Sorted) do
+            if #entry.Norm >= 3 and string.find(norm, entry.Norm, 1, true) then
+                return entry.Name, entry.Data
+            end
+        end
+    end
+
     return nil, nil
 end
 
--- 1. Scan for Spawned Fruits on the map
-function Detector.ScanFruits(Config, Constants)
-    local foundFruits = {}
+local function getPlayerPos()
     local player = Players.LocalPlayer
     local char = player and player.Character
     local root = char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Head"))
-    local myPos = root and root.Position or Vector3.new(0, 0, 0)
+    return root and root.Position or nil
+end
 
-    -- Scan workspace root children
-    for _, obj in ipairs(Workspace:GetChildren()) do
-        pcall(function()
-            -- Blox fruits spawned on ground are typically Models or Tools with Handle
-            if (obj:IsA("Tool") or obj:IsA("Model")) and obj.Name ~= "Character" then
-                local rawName = obj.Name
-                local fruitBase, fruitData = findFruitData(rawName, Constants)
+-- 1. Scan for Spawned Fruits in Workspace root
+function Detector.ScanFruits(Config, Constants)
+    local foundFruits = {}
+    local myPos = getPlayerPos()
+    local seen = {}
 
-                -- Also inspect child handles or meshparts if rawName is just "Fruit" or "Handle"
-                if not fruitData and (rawName:lower():find("fruit") or obj:FindFirstChild("Handle")) then
-                    for _, child in ipairs(obj:GetChildren()) do
-                        fruitBase, fruitData = findFruitData(child.Name, Constants)
-                        if fruitData then break end
-                    end
-                end
+    pcall(function()
+        for _, obj in ipairs(Workspace:GetChildren()) do
+            if not seen[obj] and (obj:IsA("Tool") or obj:IsA("Model")) then
+                local isCharacter = (Players:GetPlayerFromCharacter(obj) ~= nil)
+                    or (obj:FindFirstChildOfClass("Humanoid") ~= nil)
 
-                if fruitData then
-                    local handle = obj:FindFirstChild("Handle") or obj:FindFirstChildWhichIsA("BasePart") or (obj:IsA("BasePart") and obj)
-                    local pos = handle and handle.Position or Vector3.new(0, 0, 0)
-                    local dist = root and math.floor((myPos - pos).Magnitude) or 0
+                if not isCharacter then
+                    local rawName = obj.Name
+                    local lowerRaw = rawName:lower()
+                    local isToolObj = obj:IsA("Tool")
+                    local hasFruitWord = (lowerRaw:find("fruit", 1, true) ~= nil)
+                    local looksLikeWeapon = (lowerRaw:find("sword", 1, true) ~= nil)
+                        or (lowerRaw:find("dark blade", 1, true) ~= nil)
+                        or (lowerRaw:find("katana", 1, true) ~= nil)
+                        or (lowerRaw:find("cutlass", 1, true) ~= nil)
 
-                    local rarity = fruitData.Rarity or 1
-                    local isIncluded = false
+                    local allowSub = hasFruitWord or (isToolObj and not looksLikeWeapon)
+                    local fruitBase, fruitData = nil, nil
 
-                    if Config.FruitFilter == "All" or Config.NotifyAllFruits then
-                        isIncluded = true
-                    elseif Config.FruitFilter == "MythicalOnly" then
-                        isIncluded = (rarity == 5)
-                    else -- "RareOnly" (Legendary and Mythical)
-                        isIncluded = (rarity >= (Config.MinFruitRarity or 4))
+                    if not looksLikeWeapon then
+                        fruitBase, fruitData = findFruitData(rawName, Constants, allowSub)
                     end
 
-                    if isIncluded then
-                        table.insert(foundFruits, {
-                            Name = fruitBase .. " Fruit",
-                            BaseName = fruitBase,
-                            English = fruitData.English or fruitBase,
-                            Rarity = rarity,
-                            RarityName = Constants.RarityNames[rarity] or "Unknown",
-                            Price = fruitData.Price or 0,
-                            Instance = obj,
-                            Position = pos,
-                            Distance = dist,
-                        })
+                    -- Check common Blox Fruits attributes for spawned fruits
+                    if not fruitData then
+                        local attrName = obj:GetAttribute("OriginalName") or obj:GetAttribute("FruitName")
+                        if type(attrName) == "string" and #attrName >= 3 then
+                            local attrHasFruit = attrName:lower():find("fruit", 1, true) ~= nil
+                            fruitBase, fruitData = findFruitData(attrName, Constants, attrHasFruit or hasFruitWord)
+                        end
+                    end
+
+                    -- Inspect direct Tool/Model/BasePart children only for fruit wrappers / Handle models
+                    if not fruitData and (hasFruitWord or obj:FindFirstChild("Handle")) then
+                        for _, child in ipairs(obj:GetChildren()) do
+                            if child:IsA("Tool") or child:IsA("Model") or child:IsA("BasePart") then
+                                local cLower = child.Name:lower()
+                                local cAllowSub = (cLower:find("fruit", 1, true) ~= nil)
+                                    or (hasFruitWord and child:IsA("Tool"))
+                                fruitBase, fruitData = findFruitData(child.Name, Constants, cAllowSub)
+                                if fruitData then break end
+                            end
+                        end
+                    end
+
+                    if fruitData then
+                        seen[obj] = true
+                        local handle = obj:FindFirstChild("Handle") or obj:FindFirstChildWhichIsA("BasePart")
+                        local pos = handle and handle.Position or nil
+                        local dist = (myPos and pos) and math.floor((myPos - pos).Magnitude) or 0
+
+                        local rarity = fruitData.Rarity or 1
+                        local isIncluded = false
+                        if Config.FruitFilter == "All" or Config.NotifyAllFruits then
+                            isIncluded = true
+                        elseif Config.FruitFilter == "MythicalOnly" then
+                            isIncluded = (rarity == 5)
+                        else
+                            isIncluded = (rarity >= (Config.MinFruitRarity or 4))
+                        end
+
+                        if isIncluded then
+                            foundFruits[#foundFruits + 1] = {
+                                Name = fruitBase .. " Fruit",
+                                BaseName = fruitBase,
+                                English = fruitData.English or fruitBase,
+                                Rarity = rarity,
+                                RarityName = Constants.RarityNames[rarity] or "Unknown",
+                                Price = fruitData.Price or 0,
+                                Instance = obj,
+                                Position = pos,
+                                Distance = dist,
+                            }
+                        end
                     end
                 end
             end
-        end)
-    end
+        end
+    end)
+
+    table.sort(foundFruits, function(a, b)
+        if a.Rarity ~= b.Rarity then
+            return a.Rarity > b.Rarity
+        end
+        return (a.Distance or 0) < (b.Distance or 0)
+    end)
 
     return foundFruits
 end
 
--- 2. Scan for Active Bosses
-function Detector.ScanBosses(Config, Constants)
+-- 2. Scan for Active Bosses (respects Sea, [Lv. ...] suffix, tiers, and min 1% HP while alive)
+function Detector.ScanBosses(Config, Constants, Utils)
     local foundBosses = {}
-    local player = Players.LocalPlayer
-    local char = player and player.Character
-    local root = char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Head"))
-    local myPos = root and root.Position or Vector3.new(0, 0, 0)
+    local myPos = getPlayerPos()
+    local currentSea = getSeaFallback(Utils)
+    local seen = {}
+
+    local function lookupBoss(rawName)
+        local cleanName = stripBossSuffix(rawName)
+        local eliteInfo = Constants.EliteBosses[rawName] or Constants.EliteBosses[cleanName]
+        local bossInfo = Constants.SpecialBosses[rawName] or Constants.SpecialBosses[cleanName]
+        local matchedName = (eliteInfo and (Constants.EliteBosses[rawName] and rawName or cleanName))
+            or (bossInfo and (Constants.SpecialBosses[rawName] and rawName or cleanName))
+            or rawName
+        return eliteInfo, bossInfo, matchedName
+    end
 
     local function inspectEnemy(npc)
-        pcall(function()
-            if not npc:IsA("Model") then return end
-            local humanoid = npc:FindFirstChildOfClass("Humanoid")
-            if not humanoid or humanoid.Health <= 0 then return end
+        if seen[npc] or not npc:IsA("Model") then return end
+        if Players:GetPlayerFromCharacter(npc) then return end
 
-            local name = npc.Name
-            local rootPart = npc:FindFirstChild("HumanoidRootPart") or npc:FindFirstChild("Head") or npc.PrimaryPart
-            local pos = rootPart and rootPart.Position or Vector3.new(0, 0, 0)
-            local dist = root and math.floor((myPos - pos).Magnitude) or 0
-            local hpPercent = math.floor((humanoid.Health / humanoid.MaxHealth) * 100)
+        local humanoid = npc:FindFirstChildOfClass("Humanoid")
+        if not humanoid or humanoid.Health <= 0 then return end
 
-            -- Check Elite Bosses
-            if Config.DetectEliteBosses and Constants.EliteBosses[name] then
-                local eliteInfo = Constants.EliteBosses[name]
-                table.insert(foundBosses, {
-                    Name = name,
+        local eliteInfo, bossInfo, matchedName = lookupBoss(npc.Name)
+        if not eliteInfo and not bossInfo then return end
+
+        local rootPart = npc:FindFirstChild("HumanoidRootPart") or npc:FindFirstChild("Head") or npc.PrimaryPart
+        local pos = rootPart and rootPart.Position or nil
+        local dist = (myPos and pos) and math.floor((myPos - pos).Magnitude) or 0
+        local maxHp = math.max(humanoid.MaxHealth or 1, 1)
+        local rawPct = math.floor((humanoid.Health / maxHp) * 100)
+        local hpPercent = math.clamp(rawPct, humanoid.Health > 0 and 1 or 0, 100)
+
+        if eliteInfo and Config.DetectEliteBosses then
+            local seaMatch = (not eliteInfo.Sea) or currentSea == 0 or eliteInfo.Sea == currentSea
+            if seaMatch then
+                seen[npc] = true
+                foundBosses[#foundBosses + 1] = {
+                    Name = matchedName,
                     Type = "Elite",
-                    English = eliteInfo.English or name,
-                    Title = eliteInfo.Title or name,
+                    English = eliteInfo.English or matchedName,
+                    Title = eliteInfo.Title or matchedName,
                     Health = math.floor(humanoid.Health),
-                    MaxHealth = math.floor(humanoid.MaxHealth),
+                    MaxHealth = math.floor(maxHp),
                     HealthPercent = hpPercent,
                     Position = pos,
                     Distance = dist,
                     Instance = npc,
-                })
+                }
                 return
             end
+        end
 
-            -- Check Special / Raid Bosses
-            if Config.DetectRaidBosses and Constants.SpecialBosses[name] then
-                local bossInfo = Constants.SpecialBosses[name]
-                table.insert(foundBosses, {
-                    Name = name,
-                    Type = bossInfo.Tier or "Boss",
-                    English = bossInfo.English or name,
-                    Title = name,
+        if bossInfo then
+            local seaMatch = (not bossInfo.Sea) or currentSea == 0 or bossInfo.Sea == currentSea
+            local tier = bossInfo.Tier or "Boss"
+            local isRaidOrSpecial = (tier == "Raid" or tier == "Special")
+            local wantThis = seaMatch and (
+                (isRaidOrSpecial and Config.DetectRaidBosses)
+                or ((not isRaidOrSpecial) and Config.DetectBosses)
+            )
+
+            if wantThis then
+                seen[npc] = true
+                foundBosses[#foundBosses + 1] = {
+                    Name = matchedName,
+                    Type = tier,
+                    English = bossInfo.English or matchedName,
+                    Title = matchedName,
                     Health = math.floor(humanoid.Health),
-                    MaxHealth = math.floor(humanoid.MaxHealth),
+                    MaxHealth = math.floor(maxHp),
                     HealthPercent = hpPercent,
                     Position = pos,
                     Distance = dist,
                     Instance = npc,
-                })
-                return
-            end
-        end)
-    end
-
-    -- Look in workspace.Enemies
-    local enemiesFolder = Workspace:FindFirstChild("Enemies")
-    if enemiesFolder then
-        for _, enemy in ipairs(enemiesFolder:GetChildren()) do
-            inspectEnemy(enemy)
-        end
-    end
-
-    -- Look in workspace.NPCs
-    local npcsFolder = Workspace:FindFirstChild("NPCs")
-    if npcsFolder then
-        for _, npc in ipairs(npcsFolder:GetChildren()) do
-            inspectEnemy(npc)
-        end
-    end
-
-    -- Look in workspace root
-    for _, model in ipairs(Workspace:GetChildren()) do
-        if model:IsA("Model") and model ~= char and not (enemiesFolder and model.Parent == enemiesFolder) then
-            if Constants.EliteBosses[model.Name] or Constants.SpecialBosses[model.Name] then
-                inspectEnemy(model)
+                }
             end
         end
     end
+
+    pcall(function()
+        local enemiesFolder = Workspace:FindFirstChild("Enemies")
+        if enemiesFolder then
+            for _, enemy in ipairs(enemiesFolder:GetChildren()) do
+                inspectEnemy(enemy)
+            end
+        end
+
+        local npcsFolder = Workspace:FindFirstChild("NPCs")
+        if npcsFolder then
+            for _, npc in ipairs(npcsFolder:GetChildren()) do
+                inspectEnemy(npc)
+            end
+        end
+
+        for _, model in ipairs(Workspace:GetChildren()) do
+            if model:IsA("Model") and not seen[model] then
+                local eliteInfo, bossInfo = lookupBoss(model.Name)
+                if eliteInfo or bossInfo then
+                    inspectEnemy(model)
+                end
+            end
+        end
+    end)
+
+    local tierWeight = { Raid = 1, Elite = 2, Special = 3, Boss = 4 }
+    table.sort(foundBosses, function(a, b)
+        local wa = tierWeight[a.Type] or 5
+        local wb = tierWeight[b.Type] or 5
+        if wa ~= wb then return wa < wb end
+        return (a.Distance or 0) < (b.Distance or 0)
+    end)
 
     return foundBosses
 end
 
 -- 3. Scan for Mirage Island & Kitsune Island
 function Detector.ScanMirageIsland()
-    local result = {
-        Found = false,
-        Name = nil,
-        Type = nil,
-    }
+    local result = { Found = false, Name = nil, Type = nil, Position = nil, Distance = 0, Instance = nil }
+    local myPos = getPlayerPos()
 
     pcall(function()
-        -- Blox Fruits locations folder
-        local locations = Workspace:FindFirstChild("_WorldOrigin") and Workspace._WorldOrigin:FindFirstChild("Locations")
-        
-        local function checkName(name)
-            local lower = name:lower()
-            if lower:find("mirage") then
-                return "Mirage Island", "Mirage"
-            elseif lower:find("kitsune island") or lower:find("kitsuneisland") then
-                return "Kitsune Island", "Kitsune"
+        local function checkObject(obj)
+            if not (obj:IsA("BasePart") or obj:IsA("Model") or obj:IsA("Folder")) then return false end
+            if Players:GetPlayerFromCharacter(obj) then return false end
+
+            local lower = obj.Name:lower()
+            local friendly, typ = nil, nil
+            if lower:find("mirage", 1, true) then
+                friendly, typ = "Mirage Island", "Mirage"
+            elseif lower:find("kitsune island", 1, true) or lower:find("kitsuneisland", 1, true) then
+                friendly, typ = "Kitsune Island", "Kitsune"
             end
-            return nil, nil
+            if not friendly then return false end
+
+            local part = obj:IsA("BasePart") and obj
+                or ((obj:IsA("Model") and (obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart")))
+                    or obj:FindFirstChildWhichIsA("BasePart", true))
+                or nil
+            local pos = part and part.Position or nil
+
+            result.Found = true
+            result.Name = friendly
+            result.Type = typ
+            result.Position = pos
+            result.Distance = (myPos and pos) and math.floor((myPos - pos).Magnitude) or 0
+            result.Instance = part or obj
+            return true
         end
 
+        local worldOrigin = Workspace:FindFirstChild("_WorldOrigin")
+        local locations = worldOrigin and worldOrigin:FindFirstChild("Locations")
         if locations then
             for _, loc in ipairs(locations:GetChildren()) do
-                local friendly, typ = checkName(loc.Name)
-                if friendly then
-                    result.Found = true
-                    result.Name = friendly
-                    result.Type = typ
-                    return
-                end
+                if checkObject(loc) then return end
             end
         end
 
-        -- Check Workspace and Workspace.Map
+        local mapFolder = Workspace:FindFirstChild("Map")
+        if mapFolder then
+            for _, child in ipairs(mapFolder:GetChildren()) do
+                if checkObject(child) then return end
+            end
+        end
+
         for _, child in ipairs(Workspace:GetChildren()) do
-            local friendly, typ = checkName(child.Name)
-            if friendly then
-                result.Found = true
-                result.Name = friendly
-                result.Type = typ
-                return
-            end
-        end
-
-        local map = Workspace:FindFirstChild("Map")
-        if map then
-            for _, child in ipairs(map:GetChildren()) do
-                local friendly, typ = checkName(child.Name)
-                if friendly then
-                    result.Found = true
-                    result.Name = friendly
-                    result.Type = typ
-                    return
-                end
-            end
+            if checkObject(child) then return end
         end
     end)
 
     return result
 end
 
--- 4. Scan for Full Moon
-function Detector.ScanFullMoon(Constants)
+-- 4. Scan for Full Moon (verified MoonTextureId 9709149431 + strict BoolValue check)
+function Detector.ScanFullMoon(Constants, Config)
     local result = {
         IsFullMoon = false,
         MoonPercent = 0,
         ClockTime = Lighting.ClockTime,
         Description = "No Full Moon",
+        TextureId = "",
     }
 
     pcall(function()
-        -- Skybox moon texture check
         local sky = Lighting:FindFirstChildOfClass("Sky")
         if sky and sky.MoonTextureId then
             local texId = tostring(sky.MoonTextureId)
-            if Constants.FullMoonAssetIds[texId] then
-                result.IsFullMoon = true
-                result.MoonPercent = 100
-                result.Description = "Full Moon Peak (100%)"
-                return
+            result.TextureId = texId
+
+            if Config and Config.StrictFullMoon == false then
+                for _, id in ipairs(Constants.LegacyFullMoonIds or { "9709149431" }) do
+                    if string.find(texId, id, 1, true) then
+                        result.IsFullMoon = true
+                        result.MoonPercent = 100
+                        result.Description = "Full Moon Match (ID " .. id .. ")"
+                        return
+                    end
+                end
+            else
+                local verifiedId = Constants.VerifiedFullMoonId or "9709149431"
+                if string.find(texId, verifiedId, 1, true) then
+                    result.IsFullMoon = true
+                    result.MoonPercent = 100
+                    result.Description = "Full Moon (Verified 9709149431)"
+                    return
+                end
             end
         end
 
-        -- Check for FullMoon attribute or child in Lighting or Workspace
-        local fullMoonTag = Lighting:FindFirstChild("FullMoon") or Lighting:GetAttribute("FullMoon")
-        if fullMoonTag == true or (typeof(fullMoonTag) == "Instance") then
+        local fullMoonTag = Lighting:FindFirstChild("FullMoon")
+        if fullMoonTag == nil then
+            fullMoonTag = Lighting:GetAttribute("FullMoon")
+        end
+        if fullMoonTag == true
+            or (typeof(fullMoonTag) == "Instance" and fullMoonTag:IsA("BoolValue") and fullMoonTag.Value == true) then
             result.IsFullMoon = true
             result.MoonPercent = 100
-            result.Description = "Full Moon Active"
+            result.Description = "Full Moon Attribute Active"
             return
         end
 
-        -- Blox Fruits moon phase calculation check if available
         local moonPhaseObj = Lighting:FindFirstChild("MoonPhase")
         if moonPhaseObj and moonPhaseObj:IsA("ValueBase") then
-            local val = tonumber(moonPhaseObj.Value) or 0
-            result.MoonPercent = val
-            if val >= 95 then
-                result.IsFullMoon = true
-                result.Description = string.format("Full Moon (%d%%)", val)
+            local raw = tonumber(moonPhaseObj.Value)
+            if raw then
+                if raw > 1 and raw <= 100 then
+                    result.MoonPercent = math.floor(raw)
+                    if raw >= 95 then
+                        result.IsFullMoon = true
+                        result.Description = string.format("Full Moon (%d%%)", result.MoonPercent)
+                    end
+                elseif raw > 0 and raw <= 1 then
+                    result.MoonPercent = math.floor(raw * 100)
+                    if raw >= 0.95 then
+                        result.IsFullMoon = true
+                        result.Description = string.format("Full Moon (%d%%)", result.MoonPercent)
+                    end
+                end
             end
         end
     end)
@@ -286,36 +470,83 @@ function Detector.ScanFullMoon(Constants)
     return result
 end
 
--- 5. Scan for Legendary Sword Dealer (Sea 2)
-function Detector.ScanLegendarySwordDealer()
-    local result = {
-        Found = false,
-        Location = nil,
-    }
+-- 5. Scan for Legendary Sword Dealer (strictly Sea 2 or unknown sea, exact phrasing only)
+function Detector.ScanLegendarySwordDealer(Utils)
+    local result = { Found = false, Location = nil, Distance = 0, Instance = nil }
+
+    local currentSea = getSeaFallback(Utils)
+    if currentSea ~= 0 and currentSea ~= 2 then
+        return result
+    end
+
+    local myPos = getPlayerPos()
 
     pcall(function()
-        local npcs = Workspace:FindFirstChild("NPCs") or Workspace
-        for _, npc in ipairs(npcs:GetChildren()) do
-            if npc.Name == "Legendary Sword Dealer" or npc.Name:lower():find("sword dealer") then
-                result.Found = true
-                local hrp = npc:FindFirstChild("HumanoidRootPart") or npc:FindFirstChild("Head") or npc.PrimaryPart
-                result.Location = hrp and hrp.Position or Vector3.new(0, 0, 0)
-                return
+        local function checkFolder(folder)
+            if not folder then return false end
+            for _, npc in ipairs(folder:GetChildren()) do
+                if not Players:GetPlayerFromCharacter(npc) then
+                    local lower = npc.Name:lower()
+                    if npc.Name == "Legendary Sword Dealer"
+                        or lower:find("legendary sword dealer", 1, true) then
+                        result.Found = true
+                        local hrp = npc:FindFirstChild("HumanoidRootPart")
+                            or npc:FindFirstChild("Head")
+                            or (npc:IsA("Model") and npc.PrimaryPart)
+                        local pos = hrp and hrp.Position or nil
+                        result.Location = pos
+                        result.Distance = (myPos and pos) and math.floor((myPos - pos).Magnitude) or 0
+                        result.Instance = npc
+                        return true
+                    end
+                end
             end
+            return false
         end
+
+        if checkFolder(Workspace:FindFirstChild("NPCs")) then return end
+        checkFolder(Workspace)
     end)
 
     return result
 end
 
--- Comprehensive Scan aggregator
-function Detector.ScanAll(Config, Constants)
+-- 6. Optional read-only CommF_ check (strictly EliteHunter Progress; never buys swords)
+function Detector.GetEliteProgressSafe(Config, Utils)
+    if not (Config and Config.UseRemoteCheck) then
+        return nil
+    end
+
+    if remoteCache.JobId == game.JobId and remoteCache.EliteProgress ~= nil then
+        return remoteCache.EliteProgress
+    end
+
+    local comm = Utils and Utils.GetCommF and Utils.GetCommF() or nil
+    if not comm then
+        return nil
+    end
+
+    local ok, res = pcall(function()
+        return comm:InvokeServer("EliteHunter", "Progress")
+    end)
+
+    if ok and res ~= nil then
+        remoteCache.JobId = game.JobId
+        remoteCache.EliteProgress = tostring(res)
+        return remoteCache.EliteProgress
+    end
+    return nil
+end
+
+-- Comprehensive scan aggregator
+function Detector.ScanAll(Config, Constants, Utils)
     local scanData = {
         Fruits = Detector.ScanFruits(Config, Constants),
-        Bosses = Detector.ScanBosses(Config, Constants),
+        Bosses = Detector.ScanBosses(Config, Constants, Utils),
         Mirage = Config.DetectMirageIsland and Detector.ScanMirageIsland() or { Found = false },
-        FullMoon = Config.DetectFullMoon and Detector.ScanFullMoon(Constants) or { IsFullMoon = false },
-        SwordDealer = Config.DetectSwordDealer and Detector.ScanLegendarySwordDealer() or { Found = false },
+        FullMoon = Config.DetectFullMoon and Detector.ScanFullMoon(Constants, Config) or { IsFullMoon = false },
+        SwordDealer = Config.DetectSwordDealer and Detector.ScanLegendarySwordDealer(Utils) or { Found = false },
+        EliteProgress = Detector.GetEliteProgressSafe(Config, Utils),
         Timestamp = os.time(),
     }
 

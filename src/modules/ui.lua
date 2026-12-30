@@ -1,17 +1,19 @@
 --[[
-    Blox Fruits UI Module - Redz Hub & Quantum Hub Style
-    Delta Mobile patch v2:
-      * gethui() -> CoreGui -> PlayerGui safe parenting chain
-      * DisplayOrder = 999999 and IgnoreGuiInset = true
-      * Responsive 440x285 window + 52x52 draggable floating apple (ZIndex 1000)
-      * Re-execution safe: the old GUI is destroyed and a new one is built
+    Blox Fruits UI Module - Redz Hub Style (Delta Mobile v2.3 Patched)
+    - Persists Config to DeltaBlox_Config.json + Server Sort (Asc/Desc) & Reset Config buttons
+    - gethui() -> CoreGui -> PlayerGui safe parenting chain
+    - 3-state Fruit Filter cycler (RareOnly -> MythicalOnly -> All) synced with NotifyAllFruits
+    - Non-blocking Scan Now with debounce & live-instance position TP resolution
+    - Mirage / Kitsune Island TP card when position/instance exists
+    - Clear Hop Cache & Unload Script buttons + live Players.MaxPlayers counter
+    - Narrow-phone responsive sidebar truncation, auto-sized helpCard, clipped TextBox
+    - Full connection tracking & clean Destroy() (0 ghost listeners on re-execute)
 ]]
 
 local Players = game:GetService("Players")
 
 local UI = {}
 
--- CoreGui is fetched inside a pcall: some Android / Delta builds block it
 local CoreGui = nil
 pcall(function()
     CoreGui = game:GetService("CoreGui")
@@ -19,31 +21,18 @@ end)
 
 local GUI_NAME = "DeltaBloxFruitsFinder"
 
--- True only when the value is a real Roblox Instance
 local function isInstance(value)
-    if value == nil then
-        return false
-    end
-    local ok, name = pcall(function()
-        return value.Name
-    end)
+    if value == nil then return false end
+    local ok, name = pcall(function() return value.Name end)
     return ok and type(name) == "string"
 end
 
---[[
-    Candidate ScreenGui parents ordered by Delta-mobile safety:
-        1) gethui()                       -> executor hidden UI (first choice)
-        2) CoreGui                        -> blocked on some Android builds
-        3) Players.LocalPlayer.PlayerGui  -> always allowed safe fallback
-]]
 function UI.GetGuiParents()
     local parents = {}
     local seen = {}
 
     local function add(obj)
-        if obj == nil or seen[obj] then
-            return
-        end
+        if obj == nil or seen[obj] then return end
         seen[obj] = true
         if isInstance(obj) and type(obj.FindFirstChild) == "function" then
             parents[#parents + 1] = obj
@@ -52,50 +41,33 @@ function UI.GetGuiParents()
 
     if type(gethui) == "function" then
         local ok, hidden = pcall(gethui)
-        if ok then
-            add(hidden)
-        end
+        if ok then add(hidden) end
     end
 
     add(CoreGui)
 
     local okPlayer, playerGui = pcall(function()
         local localPlayer = Players.LocalPlayer
-        if not localPlayer then
-            return nil
-        end
-        local pg = localPlayer:FindFirstChild("PlayerGui")
-        if not pg then
-            pg = localPlayer:WaitForChild("PlayerGui", 10)
-        end
-        return pg
+        if not localPlayer then return nil end
+        return localPlayer:FindFirstChild("PlayerGui") or localPlayer:WaitForChild("PlayerGui", 10)
     end)
-    if okPlayer then
-        add(playerGui)
-    end
+    if okPlayer then add(playerGui) end
 
     return parents
 end
 
--- Parents the ScreenGui to the first container that accepts it
 function UI.ParentScreenGui(gui)
     for _, candidate in ipairs(UI.GetGuiParents()) do
-        local ok = pcall(function()
-            gui.Parent = candidate
-        end)
+        local ok = pcall(function() gui.Parent = candidate end)
         if ok and gui.Parent == candidate then
             return candidate
         end
     end
 
-    -- Last resort: straight into PlayerGui (never blocked by Roblox)
     local ok = pcall(function()
         local localPlayer = Players.LocalPlayer
-        local playerGui = localPlayer:FindFirstChild("PlayerGui")
-        if not playerGui then
-            playerGui = localPlayer:WaitForChild("PlayerGui", 10)
-        end
-        gui.Parent = playerGui
+        local pg = localPlayer:FindFirstChild("PlayerGui") or localPlayer:WaitForChild("PlayerGui", 10)
+        gui.Parent = pg
     end)
     if ok and gui.Parent then
         return gui.Parent
@@ -103,38 +75,101 @@ function UI.ParentScreenGui(gui)
     return nil
 end
 
--- Destroys every leftover copy of this GUI (recursive, all GUI parents)
 function UI.DestroyOldGuis()
     for _, parent in ipairs(UI.GetGuiParents()) do
         local guard = 0
         local target = parent:FindFirstChild(GUI_NAME, true)
         while target and guard < 8 do
             guard = guard + 1
-            pcall(function()
-                target:Destroy()
-            end)
+            pcall(function() target:Destroy() end)
             target = parent:FindFirstChild(GUI_NAME, true)
         end
 
+        local floatGuard = 0
         local floatLeftover = parent:FindFirstChild("DeltaFloatBtn", true)
-        if floatLeftover then
-            pcall(function()
-                floatLeftover:Destroy()
-            end)
+        while floatLeftover and floatGuard < 8 do
+            floatGuard = floatGuard + 1
+            pcall(function() floatLeftover:Destroy() end)
+            floatLeftover = parent:FindFirstChild("DeltaFloatBtn", true)
         end
     end
 end
 
-function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier)
-    -- Remove every previous instance before building the new UI
+local resultConnections = {}
+local function clearResultConnections()
+    for _, conn in ipairs(resultConnections) do
+        pcall(function() conn:Disconnect() end)
+    end
+    table.clear(resultConnections)
+end
+
+local function resolveFruitFilterMode(Config)
+    if Config.NotifyAllFruits or Config.FruitFilter == "All" then
+        return "All"
+    elseif Config.FruitFilter == "MythicalOnly" or Config.MinFruitRarity == 5 then
+        return "MythicalOnly"
+    end
+    return "RareOnly"
+end
+
+local function applyFruitFilterMode(Config, mode)
+    if mode == "All" then
+        Config.FruitFilter = "All"
+        Config.MinFruitRarity = 1
+        Config.NotifyAllFruits = true
+    elseif mode == "MythicalOnly" then
+        Config.FruitFilter = "MythicalOnly"
+        Config.MinFruitRarity = 5
+        Config.NotifyAllFruits = false
+    else
+        Config.FruitFilter = "RareOnly"
+        Config.MinFruitRarity = 4
+        Config.NotifyAllFruits = false
+    end
+end
+
+local function resolveLiveTargetPosition(targetInstance, fallbackPos, Utils, checkAlive)
+    if targetInstance then
+        local okParent, parent = pcall(function() return targetInstance.Parent end)
+        if not okParent or parent == nil then
+            return nil, "gone"
+        end
+        if checkAlive then
+            local okAlive, dead = pcall(function()
+                local hum = targetInstance:FindFirstChildOfClass("Humanoid")
+                return hum and hum.Health <= 0
+            end)
+            if okAlive and dead then
+                return nil, "dead"
+            end
+        end
+        local livePos = Utils and Utils.GetInstancePosition and Utils.GetInstancePosition(targetInstance) or nil
+        if typeof(livePos) == "Vector3" then
+            return livePos, nil
+        end
+    end
+    if typeof(fallbackPos) == "Vector3" then
+        return fallbackPos, nil
+    end
+    return nil, "nopos"
+end
+
+function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
     UI.DestroyOldGuis()
+    clearResultConnections()
+
+    local connections = {}
+    local function trackConn(conn)
+        if conn then connections[#connections + 1] = conn end
+        return conn
+    end
 
     local ScreenGui = Instance.new("ScreenGui")
     ScreenGui.Name = GUI_NAME
-    ScreenGui.ResetOnSpawn = false          -- survives respawn / death
+    ScreenGui.ResetOnSpawn = false
     ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-    ScreenGui.DisplayOrder = 999999         -- above game buttons & other hubs
-    ScreenGui.IgnoreGuiInset = true         -- draw over the mobile top inset
+    ScreenGui.DisplayOrder = 999999
+    ScreenGui.IgnoreGuiInset = true
     ScreenGui.Enabled = true
 
     pcall(function() ScreenGui.ClipToDeviceSafeArea = false end)
@@ -146,33 +181,29 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier)
         return nil
     end
 
-    -- Responsive mobile window size (base 440x285)
     local viewport = Utils.GetViewport()
-    local BASE_W, BASE_H = 440, 285
+    local BASE_W, BASE_H = 440, 295
     local fitScale = 1
     if viewport.X > 40 and viewport.Y > 40 then
         fitScale = math.min(1, (viewport.X - 16) / BASE_W, (viewport.Y - 16) / BASE_H)
     end
-    if fitScale < 0.7 then
-        fitScale = 0.7
-    end
+    if fitScale < 0.7 then fitScale = 0.7 end
+
     local WIN_W = math.floor(BASE_W * fitScale)
     local WIN_H = math.floor(BASE_H * fitScale)
     local startX = math.max(8, math.floor((viewport.X - WIN_W) / 2))
     local startY = math.max(8, math.floor((viewport.Y - WIN_H) / 2))
 
-    -- Color Palette (Redz Hub Dark & Neon Crimson)
     local C_BG = Color3.fromRGB(17, 18, 24)
     local C_TOPBAR = Color3.fromRGB(23, 24, 32)
     local C_CARD = Color3.fromRGB(26, 28, 38)
-    local C_ACCENT = Color3.fromRGB(255, 51, 85) -- Redz Crimson Red
-    local C_ACCENT_HOVER = Color3.fromRGB(255, 80, 110)
+    local C_ACCENT = Color3.fromRGB(255, 51, 85)
     local C_TEXT = Color3.fromRGB(240, 240, 245)
     local C_TEXT_MUTED = Color3.fromRGB(150, 155, 170)
     local C_GREEN = Color3.fromRGB(46, 204, 113)
     local C_GRAY = Color3.fromRGB(60, 65, 80)
 
-    -- 1. Floating Mobile Toggle Icon: 52x52, ZIndex 1000, touch draggable
+    -- 1. Floating Toggle Button (52x52, multitouch-safe draggable)
     local FloatButton = Instance.new("ImageButton")
     FloatButton.Name = "DeltaFloatBtn"
     FloatButton.Size = UDim2.new(0, 52, 0, 52)
@@ -184,10 +215,7 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier)
     FloatButton.ZIndex = 1000
     FloatButton.Parent = ScreenGui
 
-    local FloatCorner = Instance.new("UICorner")
-    FloatCorner.CornerRadius = UDim.new(0, 26)
-    FloatCorner.Parent = FloatButton
-
+    Instance.new("UICorner", FloatButton).CornerRadius = UDim.new(0, 26)
     local FloatStroke = Instance.new("UIStroke")
     FloatStroke.Color = C_ACCENT
     FloatStroke.Thickness = 2
@@ -206,7 +234,7 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier)
 
     local floatDrag = Utils.MakeDraggable(FloatButton, FloatButton, true)
 
-    -- 2. Main Window Frame (440x285, draggable by its top bar)
+    -- 2. Main Window
     local MainFrame = Instance.new("Frame")
     MainFrame.Name = "MainFrame"
     MainFrame.Size = UDim2.new(0, WIN_W, 0, WIN_H)
@@ -219,10 +247,7 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier)
     MainFrame.ZIndex = 900
     MainFrame.Parent = ScreenGui
 
-    local MainCorner = Instance.new("UICorner")
-    MainCorner.CornerRadius = UDim.new(0, 10)
-    MainCorner.Parent = MainFrame
-
+    Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 10)
     local MainStroke = Instance.new("UIStroke")
     MainStroke.Color = Color3.fromRGB(40, 42, 55)
     MainStroke.Thickness = 1.5
@@ -234,35 +259,32 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier)
     TopBar.Size = UDim2.new(1, 0, 0, 38)
     TopBar.BackgroundColor3 = C_TOPBAR
     TopBar.BorderSizePixel = 0
-    TopBar.Active = true -- required to catch touch input on mobile
+    TopBar.Active = true
     TopBar.Parent = MainFrame
-
-    local TopBarCorner = Instance.new("UICorner")
-    TopBarCorner.CornerRadius = UDim.new(0, 10)
-    TopBarCorner.Parent = TopBar
+    Instance.new("UICorner", TopBar).CornerRadius = UDim.new(0, 10)
 
     local mainDrag = Utils.MakeDraggable(TopBar, MainFrame, true)
 
-    local Title = Instance.new("TextLabel")
-    Title.Size = UDim2.new(0.7, 0, 1, 0)
-    Title.Position = UDim2.new(0, 14, 0, 0)
-    Title.BackgroundTransparency = 1
-    Title.Font = Enum.Font.GothamBold
-    Title.Text = "REDZ STYLE • BLOX FRUITS FINDER (DELTA)"
-    Title.TextColor3 = C_TEXT
-    Title.TextSize = 13
-    Title.TextXAlignment = Enum.TextXAlignment.Left
-    Title.Parent = TopBar
-
     local TitleDot = Instance.new("Frame")
     TitleDot.Size = UDim2.new(0, 8, 0, 8)
-    TitleDot.Position = UDim2.new(0, 3, 0.5, -4)
+    TitleDot.Position = UDim2.new(0, 10, 0.5, -4)
     TitleDot.BackgroundColor3 = C_ACCENT
     TitleDot.BorderSizePixel = 0
     TitleDot.Parent = TopBar
     Instance.new("UICorner", TitleDot).CornerRadius = UDim.new(1, 0)
 
-    -- Close & Minimize Buttons
+    local Title = Instance.new("TextLabel")
+    Title.Size = UDim2.new(1, -64, 1, 0)
+    Title.Position = UDim2.new(0, 24, 0, 0)
+    Title.BackgroundTransparency = 1
+    Title.Font = Enum.Font.GothamBold
+    Title.Text = "REDZ STYLE • BLOX FRUITS FINDER v2.3"
+    Title.TextColor3 = C_TEXT
+    Title.TextSize = 12
+    Title.TextTruncate = Enum.TextTruncate.AtEnd
+    Title.TextXAlignment = Enum.TextXAlignment.Left
+    Title.Parent = TopBar
+
     local CloseBtn = Instance.new("TextButton")
     CloseBtn.Size = UDim2.new(0, 28, 0, 28)
     CloseBtn.Position = UDim2.new(1, -34, 0.5, -14)
@@ -274,21 +296,20 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier)
     CloseBtn.Parent = TopBar
     Instance.new("UICorner", CloseBtn).CornerRadius = UDim.new(0, 6)
 
-    CloseBtn.MouseButton1Click:Connect(function()
+    trackConn(CloseBtn.MouseButton1Click:Connect(function()
         MainFrame.Visible = false
-        Utils.Notify("Delta Blox Fruits", "The interface is hidden. Tap the 🍎 icon to show it again.", 3)
-    end)
+        Utils.Notify("Delta Blox Fruits", "UI hidden. Tap 🍎 to show it again.", 3)
+    end))
 
-    FloatButton.MouseButton1Click:Connect(function()
-        -- A finger drag must never toggle the window by accident
+    trackConn(FloatButton.MouseButton1Click:Connect(function()
         if floatDrag.WasDragged then
             floatDrag.WasDragged = false
             return
         end
         MainFrame.Visible = not MainFrame.Visible
-    end)
+    end))
 
-    -- Sub Info Bar (Current Sea, JobId summary, Server Status)
+    -- Status Bar (live Players.MaxPlayers)
     local InfoBar = Instance.new("Frame")
     InfoBar.Size = UDim2.new(1, -20, 0, 24)
     InfoBar.Position = UDim2.new(0, 10, 0, 42)
@@ -297,24 +318,31 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier)
     InfoBar.Parent = MainFrame
     Instance.new("UICorner", InfoBar).CornerRadius = UDim.new(0, 5)
 
-    local currentSeaNum = Utils.GetCurrentSea()
     local InfoText = Instance.new("TextLabel")
-    InfoText.Size = UDim2.new(1, -10, 1, 0)
+    InfoText.Size = UDim2.new(1, -16, 1, 0)
     InfoText.Position = UDim2.new(0, 8, 0, 0)
     InfoText.BackgroundTransparency = 1
     InfoText.Font = Enum.Font.GothamMedium
-    InfoText.Text = string.format("🌊 Sea %d | 👥 Players: %d/12 | 🆔 Server: %s",
-        currentSeaNum, #Players:GetPlayers(), string.sub(tostring(game.JobId), 1, 10) .. "...")
     InfoText.TextColor3 = C_TEXT_MUTED
     InfoText.TextSize = 11
+    InfoText.TextTruncate = Enum.TextTruncate.AtEnd
     InfoText.TextXAlignment = Enum.TextXAlignment.Left
     InfoText.Parent = InfoBar
 
-    -- Sidebar / Tab Selection (Left side, proportional for small phones)
-    local SIDEBAR_W = math.floor(WIN_W * 0.27)
-    if SIDEBAR_W < 96 then
-        SIDEBAR_W = 96
+    local function refreshInfoBar()
+        local cap = Utils.GetMaxPlayers and Utils.GetMaxPlayers() or 12
+        InfoText.Text = string.format("🌊 Sea %d | 👥 %d/%d | 🆔 %s",
+            Utils.GetCurrentSea(), #Players:GetPlayers(), cap, string.sub(tostring(game.JobId), 1, 10) .. "...")
     end
+    refreshInfoBar()
+
+    trackConn(Players.PlayerAdded:Connect(refreshInfoBar))
+    trackConn(Players.PlayerRemoving:Connect(function()
+        task.defer(refreshInfoBar)
+    end))
+
+    -- Sidebar & Content
+    local SIDEBAR_W = math.max(94, math.floor(WIN_W * 0.27))
 
     local TabContainer = Instance.new("Frame")
     TabContainer.Size = UDim2.new(0, SIDEBAR_W, 1, -74)
@@ -324,18 +352,15 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier)
     TabContainer.Parent = MainFrame
     Instance.new("UICorner", TabContainer).CornerRadius = UDim.new(0, 6)
 
-    -- Content Area (Right side)
     local ContentContainer = Instance.new("Frame")
     ContentContainer.Size = UDim2.new(1, -(SIDEBAR_W + 25), 1, -74)
     ContentContainer.Position = UDim2.new(0, SIDEBAR_W + 15, 0, 70)
     ContentContainer.BackgroundTransparency = 1
     ContentContainer.Parent = MainFrame
 
-    -- Tabs Table
-    local tabs = {}
     local tabButtons = {}
 
-    local function createTab(name, icon, id)
+    local function createTab(id)
         local page = Instance.new("ScrollingFrame")
         page.Name = id .. "Page"
         page.Size = UDim2.new(1, 0, 1, 0)
@@ -359,14 +384,13 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier)
         padding.PaddingRight = UDim.new(0, 4)
         padding.Parent = page
 
-        tabs[id] = page
         return page
     end
 
-    local tabHopper = createTab("Server", "🌐", "Hopper")
-    local tabFilters = createTab("Filters", "🔍", "Filters")
-    local tabWebhook = createTab("Webhook", "📡", "Webhook")
-    local tabLive = createTab("Live Scan", "📋", "Live")
+    local tabHopper = createTab("Hopper")
+    local tabFilters = createTab("Filters")
+    local tabWebhook = createTab("Webhook")
+    local tabLive = createTab("Live")
 
     local tabList = {
         { id = "Hopper", label = "🌐 Hopper", page = tabHopper },
@@ -407,18 +431,17 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier)
         btn.Font = Enum.Font.GothamMedium
         btn.Text = item.label
         btn.TextColor3 = (idx == 1) and Color3.fromRGB(255, 255, 255) or C_TEXT_MUTED
-        btn.TextSize = 12
+        btn.TextSize = (fitScale < 0.85) and 11 or 12
+        btn.TextTruncate = Enum.TextTruncate.AtEnd
         btn.Parent = TabContainer
         Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
 
         tabButtons[item.id] = btn
-
-        btn.MouseButton1Click:Connect(function()
+        trackConn(btn.MouseButton1Click:Connect(function()
             switchTab(item.id)
-        end)
+        end))
     end
 
-    -- Helper UI Component Builders
     local function createToggle(parentPage, text, defaultVal, callback)
         local frame = Instance.new("Frame")
         frame.Size = UDim2.new(1, 0, 0, 36)
@@ -428,13 +451,14 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier)
         Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 6)
 
         local label = Instance.new("TextLabel")
-        label.Size = UDim2.new(1, -55, 1, 0)
+        label.Size = UDim2.new(1, -56, 1, 0)
         label.Position = UDim2.new(0, 10, 0, 0)
         label.BackgroundTransparency = 1
         label.Font = Enum.Font.Gotham
         label.Text = text
         label.TextColor3 = C_TEXT
         label.TextSize = 11
+        label.TextTruncate = Enum.TextTruncate.AtEnd
         label.TextXAlignment = Enum.TextXAlignment.Left
         label.Parent = frame
 
@@ -451,18 +475,18 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier)
         Instance.new("UICorner", toggleBtn).CornerRadius = UDim.new(0, 11)
 
         local state = defaultVal
-        toggleBtn.MouseButton1Click:Connect(function()
-            state = not state
-            toggleBtn.BackgroundColor3 = state and C_GREEN or C_GRAY
-            toggleBtn.Text = state and "ON" or "OFF"
-            if callback then callback(state) end
-        end)
-
-        return frame, function(newVal)
+        local function setVisual(newVal)
             state = newVal
             toggleBtn.BackgroundColor3 = state and C_GREEN or C_GRAY
             toggleBtn.Text = state and "ON" or "OFF"
         end
+
+        trackConn(toggleBtn.MouseButton1Click:Connect(function()
+            setVisual(not state)
+            if callback then callback(state) end
+        end))
+
+        return frame, setVisual
     end
 
     local function createButton(parentPage, text, color, callback)
@@ -474,101 +498,203 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier)
         btn.Text = text
         btn.TextColor3 = Color3.fromRGB(255, 255, 255)
         btn.TextSize = 12
+        btn.TextTruncate = Enum.TextTruncate.AtEnd
         btn.Parent = parentPage
         Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
 
-        btn.MouseButton1Click:Connect(function()
+        trackConn(btn.MouseButton1Click:Connect(function()
             if callback then callback() end
-        end)
+        end))
         return btn
     end
 
+    local function saveConfig()
+        if Utils and Utils.SaveConfig then
+            Utils.SaveConfig(Config)
+        end
+    end
+
     -- ==========================================
-    -- TAB 1: HOPPER & CONTROLS
+    -- TAB 1: HOPPER
     -- ==========================================
-    local hopToggleFrame, setHopToggleUI = createToggle(tabHopper, "🚀 Automatically Hop Between Servers (Auto Hop)", Config.AutoHop, function(val)
+    local _, setHopToggleUI
+    _, setHopToggleUI = createToggle(tabHopper, "🚀 Auto Hop Between Servers", Config.AutoHop, function(val)
         Config.AutoHop = val
+        saveConfig()
         if val then
             Hop.StartAutoHop(game.PlaceId, Config, Utils, function()
-                local res = Detector.ScanAll(Config, Constants)
+                local res = Detector.ScanAll(Config, Constants, Utils)
+                if not ScreenGui.Parent then return res end
                 UI.HandleScanResults(res, Config, Constants, Utils, Notifier)
+                UI.RenderLiveResults(tabLive, res, Config, Constants, Utils)
                 return res
+            end, function()
+                if ScreenGui.Parent then
+                    setHopToggleUI(false)
+                end
             end)
         else
             Hop.StopAutoHop()
         end
     end)
 
-    createToggle(tabHopper, "🛑 Stop Hopping When a Rare Find Is Detected (Auto Stay)", Config.AutoStayOnFind, function(val)
+    local _, setStayToggleUI = createToggle(tabHopper, "🛑 Auto Stay on Rare Find", Config.AutoStayOnFind, function(val)
         Config.AutoStayOnFind = val
+        saveConfig()
     end)
 
-    createToggle(tabHopper, "⚡ Automatically Teleport to a Target (Auto Teleport)", Config.AutoTeleport, function(val)
+    local _, setAutoTpToggleUI = createToggle(tabHopper, "⚡ Auto Teleport to Spawned Fruit", Config.AutoTeleport, function(val)
         Config.AutoTeleport = val
+        saveConfig()
     end)
 
-    createButton(tabHopper, "⏩ Hop to the Next Server", C_ACCENT, function()
-        Hop.HopOnce(game.PlaceId, Config, Utils)
+    createButton(tabHopper, "⏩ Hop to Next Server", C_ACCENT, function()
+        task.spawn(function()
+            Hop.HopOnce(game.PlaceId, Config, Utils)
+        end)
     end)
 
-    createButton(tabHopper, "📋 Copy This Server's Join Code", Color3.fromRGB(40, 45, 60), function()
-        local scriptStr = Utils.GetJoinScript(game.PlaceId, game.JobId)
-        Utils.SetClipboard(scriptStr)
-        Utils.Notify("Copied successfully!", "The join code was copied. You can paste it on your main account.", 4)
-    end)
-
-    createButton(tabHopper, "📱 Copy Mobile Join Link (Mobile Deep Link)", Color3.fromRGB(40, 45, 60), function()
-        local linkStr = Utils.GetMobileJoinLink(game.PlaceId, game.JobId)
-        Utils.SetClipboard(linkStr)
-        Utils.Notify("Copied!", "The mobile deep link was copied.", 4)
-    end)
-
-    -- ==========================================
-    -- TAB 2: DETECTOR FILTERS
-    -- ==========================================
-    createToggle(tabFilters, "🍇 Rare Fruits Only (Mythical & Legendary)", (Config.FruitFilter == "RareOnly"), function(val)
-        if val then
-            Config.FruitFilter = "RareOnly"
-            Config.MinFruitRarity = 4
+    createButton(tabHopper, "📋 Copy Join Code (JobId)", Color3.fromRGB(40, 45, 60), function()
+        if Utils.SetClipboard(Utils.GetJoinScript(game.PlaceId, game.JobId)) then
+            Utils.Notify("Copied!", "Join script copied to clipboard.", 4)
         else
-            Config.FruitFilter = "All"
-            Config.MinFruitRarity = 1
+            Utils.Notify("Clipboard Error", "Executor does not support clipboard copy.", 4)
         end
-        Utils.Notify("Filter", "Fruit filter updated: " .. Config.FruitFilter, 3)
     end)
 
-    createToggle(tabFilters, "👑 Detect Special and Raid Bosses", Config.DetectRaidBosses, function(val)
-        Config.DetectRaidBosses = val
-        Config.DetectBosses = val
+    createButton(tabHopper, "📱 Copy Mobile Deep Link", Color3.fromRGB(40, 45, 60), function()
+        if Utils.SetClipboard(Utils.GetMobileJoinLink(game.PlaceId, game.JobId)) then
+            Utils.Notify("Copied!", "Mobile deep link copied.", 4)
+        else
+            Utils.Notify("Clipboard Error", "Executor does not support clipboard copy.", 4)
+        end
     end)
 
-    createToggle(tabFilters, "⚔️ Detect Elite Bosses (Urban, Deandre, Diablo)", Config.DetectEliteBosses, function(val)
-        Config.DetectEliteBosses = val
+    createButton(tabHopper, "🧹 Clear Hop Cache", Color3.fromRGB(55, 60, 78), function()
+        if Hop.ClearCache then
+            Hop.ClearCache(Utils)
+        end
+        Utils.Notify("Cache Cleared", "Visited server history reset.", 3)
     end)
 
-    createToggle(tabFilters, "🏝️ Detect Mirage Island", Config.DetectMirageIsland, function(val)
-        Config.DetectMirageIsland = val
+    local function sortButtonText()
+        return (Config.ServerSortOrder == "Desc")
+            and "📊 Server Sort: High-Pop (Desc)"
+            or "📊 Server Sort: Low-Pop (Asc)"
+    end
+
+    local sortBtn
+    sortBtn = createButton(tabHopper, sortButtonText(), Color3.fromRGB(52, 73, 94), function()
+        Config.ServerSortOrder = (Config.ServerSortOrder == "Asc") and "Desc" or "Asc"
+        sortBtn.Text = sortButtonText()
+        saveConfig()
+        Utils.Notify("Hopper", "Sort order: " .. Config.ServerSortOrder, 3)
     end)
 
-    createToggle(tabFilters, "🌕 Detect Full Moon (100%)", Config.DetectFullMoon, function(val)
-        Config.DetectFullMoon = val
+    local resetConfigHandler = nil
+    createButton(tabHopper, "💾 Reset Saved Config", Color3.fromRGB(85, 65, 45), function()
+        if resetConfigHandler then
+            resetConfigHandler()
+        end
     end)
 
-    createToggle(tabFilters, "🗡️ Detect the Legendary Sword Dealer (Sea 2)", Config.DetectSwordDealer, function(val)
-        Config.DetectSwordDealer = val
-    end)
+    local uiInstance
 
-    createToggle(tabFilters, "🔔 Play a Sound Alert When Something Is Detected", Config.SoundAlert, function(val)
-        Config.SoundAlert = val
+    createButton(tabHopper, "⛔ Unload Script", Color3.fromRGB(115, 38, 48), function()
+        Utils.Notify("Delta Blox Fruits", "Unloading script cleanly...", 2)
+        if type(onUnload) == "function" then
+            pcall(onUnload)
+        else
+            pcall(Hop.Destroy)
+            if uiInstance and uiInstance.Destroy then
+                pcall(uiInstance.Destroy)
+            end
+        end
     end)
 
     -- ==========================================
-    -- TAB 3: DISCORD WEBHOOK
+    -- TAB 2: FILTERS
+    -- ==========================================
+    local filterOrder = { "RareOnly", "MythicalOnly", "All" }
+    local filterLabels = {
+        RareOnly = "🍇 Fruit Filter: Rare (Leg & Myth)",
+        MythicalOnly = "🍇 Fruit Filter: Mythical Only",
+        All = "🍇 Fruit Filter: All Fruits",
+    }
+    local filterColors = {
+        RareOnly = Color3.fromRGB(130, 75, 165),
+        MythicalOnly = Color3.fromRGB(205, 115, 35),
+        All = Color3.fromRGB(46, 134, 193),
+    }
+
+    local currentMode = resolveFruitFilterMode(Config)
+    applyFruitFilterMode(Config, currentMode)
+
+    local filterBtn
+    filterBtn = createButton(tabFilters, filterLabels[currentMode], filterColors[currentMode], function()
+        local nextIdx = 1
+        for i, m in ipairs(filterOrder) do
+            if m == currentMode then
+                nextIdx = (i % #filterOrder) + 1
+                break
+            end
+        end
+        currentMode = filterOrder[nextIdx]
+        applyFruitFilterMode(Config, currentMode)
+        filterBtn.Text = filterLabels[currentMode]
+        filterBtn.BackgroundColor3 = filterColors[currentMode]
+        saveConfig()
+        Utils.Notify("Filter", "Fruit filter: " .. currentMode, 3)
+    end)
+
+    local _, setBossToggleUI = createToggle(tabFilters, "👑 Detect Normal Island Bosses", Config.DetectBosses, function(val)
+        Config.DetectBosses = val
+        saveConfig()
+    end)
+
+    local _, setRaidToggleUI = createToggle(tabFilters, "🔥 Detect Raid & Special Bosses", Config.DetectRaidBosses, function(val)
+        Config.DetectRaidBosses = val
+        saveConfig()
+    end)
+
+    local _, setEliteToggleUI = createToggle(tabFilters, "⚔️ Detect Elite Pirates (Sea 3)", Config.DetectEliteBosses, function(val)
+        Config.DetectEliteBosses = val
+        saveConfig()
+    end)
+
+    local _, setMirageToggleUI = createToggle(tabFilters, "🏝️ Detect Mirage & Kitsune Island", Config.DetectMirageIsland, function(val)
+        Config.DetectMirageIsland = val
+        saveConfig()
+    end)
+
+    local _, setMoonToggleUI = createToggle(tabFilters, "🌕 Detect Full Moon (9709149431)", Config.DetectFullMoon, function(val)
+        Config.DetectFullMoon = val
+        saveConfig()
+    end)
+
+    local _, setDealerToggleUI = createToggle(tabFilters, "🗡️ Detect Sword Dealer (Sea 2)", Config.DetectSwordDealer, function(val)
+        Config.DetectSwordDealer = val
+        saveConfig()
+    end)
+
+    local _, setRemoteToggleUI = createToggle(tabFilters, "📡 Read-Only Elite Progress Remote", Config.UseRemoteCheck, function(val)
+        Config.UseRemoteCheck = val
+        saveConfig()
+    end)
+
+    local _, setSoundToggleUI = createToggle(tabFilters, "🔔 Sound Alert on Detection", Config.SoundAlert, function(val)
+        Config.SoundAlert = val
+        saveConfig()
+    end)
+
+    -- ==========================================
+    -- TAB 3: WEBHOOK
     -- ==========================================
     local webhookBoxContainer = Instance.new("Frame")
     webhookBoxContainer.Size = UDim2.new(1, 0, 0, 42)
     webhookBoxContainer.BackgroundColor3 = C_CARD
     webhookBoxContainer.BorderSizePixel = 0
+    webhookBoxContainer.ClipsDescendants = true
     webhookBoxContainer.Parent = tabWebhook
     Instance.new("UICorner", webhookBoxContainer).CornerRadius = UDim.new(0, 6)
 
@@ -577,73 +703,145 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier)
     webhookBox.Position = UDim2.new(0, 8, 0, 5)
     webhookBox.BackgroundTransparency = 1
     webhookBox.Font = Enum.Font.Gotham
-    webhookBox.PlaceholderText = "Paste your Webhook URL here..."
+    webhookBox.PlaceholderText = "Paste Discord Webhook URL..."
     webhookBox.PlaceholderColor3 = C_TEXT_MUTED
     webhookBox.Text = Config.WebhookURL or ""
     webhookBox.TextColor3 = C_TEXT
     webhookBox.TextSize = 11
+    webhookBox.TextXAlignment = Enum.TextXAlignment.Left
     webhookBox.ClearTextOnFocus = false
     webhookBox.Parent = webhookBoxContainer
 
-    webhookBox.FocusLost:Connect(function()
-        Config.WebhookURL = webhookBox.Text
-        if #Config.WebhookURL > 10 then
-            Config.WebhookEnabled = true
-        end
-    end)
-
-    createToggle(tabWebhook, "📡 Enable Discord Notifications", Config.WebhookEnabled, function(val)
+    local _, setWebhookToggleUI
+    _, setWebhookToggleUI = createToggle(tabWebhook, "📡 Enable Discord Notifications", Config.WebhookEnabled, function(val)
         Config.WebhookEnabled = val
+        saveConfig()
     end)
 
-    createButton(tabWebhook, "🧪 Send a Test Message (Test Webhook)", Color3.fromRGB(46, 117, 89), function()
-        Config.WebhookURL = webhookBox.Text
-        if not Config.WebhookURL or #Config.WebhookURL < 10 then
-            Utils.Notify("Error", "Please enter a valid Webhook URL first!", 4)
+    trackConn(webhookBox.FocusLost:Connect(function()
+        local cleaned = Utils.Trim and Utils.Trim(webhookBox.Text) or tostring(webhookBox.Text or "")
+        webhookBox.Text = cleaned
+        Config.WebhookURL = cleaned
+        if Notifier.IsValidWebhookURL and Notifier.IsValidWebhookURL(cleaned, Utils) then
+            Config.WebhookEnabled = true
+            setWebhookToggleUI(true)
+        end
+        saveConfig()
+    end))
+
+    createButton(tabWebhook, "🧪 Send Test Webhook", Color3.fromRGB(46, 117, 89), function()
+        local cleaned = Utils.Trim and Utils.Trim(webhookBox.Text) or tostring(webhookBox.Text or "")
+        webhookBox.Text = cleaned
+        Config.WebhookURL = cleaned
+        saveConfig()
+        if cleaned == "" or (Notifier.IsValidWebhookURL and not Notifier.IsValidWebhookURL(cleaned, Utils)) then
+            Utils.Notify("Error", "Enter a valid Discord Webhook URL first!", 4)
             return
         end
-        Utils.Notify("Sending...", "Sending a test message to Discord...", 3)
-        local ok, err = Notifier.TestWebhook(Config.WebhookURL, Utils)
-        if ok then
-            Utils.Notify("Success! 🎉", "The test message was sent successfully. Check your Discord channel!", 5)
-        else
-            Utils.Notify("Failed to Send", "Check that the URL is correct: " .. tostring(err), 5)
-        end
+        Utils.Notify("Sending...", "Sending test embed to Discord...", 3)
+        task.spawn(function()
+            local ok, err = Notifier.TestWebhook(cleaned, Utils)
+            if not ScreenGui.Parent then return end
+            if ok then
+                Utils.Notify("Success! 🎉", "Test webhook sent!", 5)
+            else
+                Utils.Notify("Failed", tostring(err), 5)
+            end
+        end)
     end)
 
     local helpCard = Instance.new("Frame")
-    helpCard.Size = UDim2.new(1, 0, 0, 70)
+    helpCard.Size = UDim2.new(1, 0, 0, 0)
+    helpCard.AutomaticSize = Enum.AutomaticSize.Y
     helpCard.BackgroundColor3 = Color3.fromRGB(22, 23, 30)
     helpCard.BorderSizePixel = 0
     helpCard.Parent = tabWebhook
     Instance.new("UICorner", helpCard).CornerRadius = UDim.new(0, 6)
 
+    local helpPad = Instance.new("UIPadding")
+    helpPad.PaddingTop = UDim.new(0, 8)
+    helpPad.PaddingBottom = UDim.new(0, 8)
+    helpPad.PaddingLeft = UDim.new(0, 8)
+    helpPad.PaddingRight = UDim.new(0, 8)
+    helpPad.Parent = helpCard
+
     local helpLabel = Instance.new("TextLabel")
-    helpLabel.Size = UDim2.new(1, -16, 1, -10)
-    helpLabel.Position = UDim2.new(0, 8, 0, 5)
+    helpLabel.Size = UDim2.new(1, 0, 0, 0)
+    helpLabel.AutomaticSize = Enum.AutomaticSize.Y
     helpLabel.BackgroundTransparency = 1
     helpLabel.Font = Enum.Font.Gotham
-    helpLabel.Text = "💡 Create a Webhook in One Minute:\n1. In Discord, right-click your channel and select Edit Channel.\n2. Select Integrations, then Webhooks, then New Webhook.\n3. Copy the URL, paste it here, and click Test."
+    helpLabel.Text = "💡 Discord Webhook Setup:\n1. Edit Channel -> Integrations -> Webhooks -> New Webhook.\n2. Copy Webhook URL, paste above, then tap Test."
     helpLabel.TextColor3 = C_TEXT_MUTED
     helpLabel.TextSize = 10
     helpLabel.TextWrapped = true
     helpLabel.TextXAlignment = Enum.TextXAlignment.Left
+    helpLabel.TextYAlignment = Enum.TextYAlignment.Top
     helpLabel.Parent = helpCard
 
+    resetConfigHandler = function()
+        if Utils and Utils.ResetConfig then
+            Utils.ResetConfig(Config)
+        end
+        if not Config.AutoHop then
+            Hop.StopAutoHop()
+        end
+        setHopToggleUI(Config.AutoHop)
+        setStayToggleUI(Config.AutoStayOnFind)
+        setAutoTpToggleUI(Config.AutoTeleport)
+        setBossToggleUI(Config.DetectBosses)
+        setRaidToggleUI(Config.DetectRaidBosses)
+        setEliteToggleUI(Config.DetectEliteBosses)
+        setMirageToggleUI(Config.DetectMirageIsland)
+        setMoonToggleUI(Config.DetectFullMoon)
+        setDealerToggleUI(Config.DetectSwordDealer)
+        setRemoteToggleUI(Config.UseRemoteCheck)
+        setSoundToggleUI(Config.SoundAlert)
+        setWebhookToggleUI(Config.WebhookEnabled)
+        webhookBox.Text = Config.WebhookURL or ""
+        currentMode = resolveFruitFilterMode(Config)
+        applyFruitFilterMode(Config, currentMode)
+        filterBtn.Text = filterLabels[currentMode]
+        filterBtn.BackgroundColor3 = filterColors[currentMode]
+        sortBtn.Text = sortButtonText()
+        Utils.Notify("Config Reset", "Defaults restored & DeltaBlox_Config.json cleared.", 4)
+    end
+
     -- ==========================================
-    -- TAB 4: LIVE SCAN & RESULTS LOG
+    -- TAB 4: LIVE SCAN (non-blocking + debounce)
     -- ==========================================
-    local scanNowBtn = createButton(tabLive, "🔄 Scan the Current Server Now", C_ACCENT, function()
-        Utils.Notify("Scanning...", "Scanning the current server...", 2)
-        local res = Detector.ScanAll(Config, Constants)
-        UI.HandleScanResults(res, Config, Constants, Utils, Notifier)
-        UI.RenderLiveResults(tabLive, res, Config, Constants, Utils)
+    local isScanning = false
+    local scanNowBtn
+    scanNowBtn = createButton(tabLive, "🔄 Scan Current Server Now", C_ACCENT, function()
+        if isScanning then return end
+        isScanning = true
+        scanNowBtn.Text = "⏳ Scanning..."
+        Utils.Notify("Scanning...", "Scanning current server...", 2)
+        Notifier.ResetCooldowns()
+
+        task.spawn(function()
+            local ok, res = pcall(function()
+                return Detector.ScanAll(Config, Constants, Utils)
+            end)
+            isScanning = false
+            if not ScreenGui.Parent then return end
+            scanNowBtn.Text = "🔄 Scan Current Server Now"
+            if ok and res then
+                UI.HandleScanResults(res, Config, Constants, Utils, Notifier)
+                UI.RenderLiveResults(tabLive, res, Config, Constants, Utils)
+            else
+                warn("[DeltaBlox UI] Scan failed: " .. tostring(res))
+                Utils.Notify("Scan Error", tostring(res), 4)
+            end
+        end)
     end)
+    scanNowBtn.LayoutOrder = 1
 
     local resultsContainer = Instance.new("Frame")
     resultsContainer.Name = "ResultsContainer"
-    resultsContainer.Size = UDim2.new(1, 0, 0, 150)
+    resultsContainer.Size = UDim2.new(1, 0, 0, 0)
+    resultsContainer.AutomaticSize = Enum.AutomaticSize.Y
     resultsContainer.BackgroundTransparency = 1
+    resultsContainer.LayoutOrder = 2
     resultsContainer.Parent = tabLive
 
     local resLayout = Instance.new("UIListLayout")
@@ -651,271 +849,246 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier)
     resLayout.Padding = UDim.new(0, 6)
     resLayout.Parent = resultsContainer
 
-    -- Initial Tab View
     switchTab("Hopper")
 
-    -- Return control table (Destroy() is used by the re-execution cleanup)
     local dragControllers = { floatDrag, mainDrag }
 
-    local uiInstance = {
+    uiInstance = {
         ScreenGui = ScreenGui,
         MainFrame = MainFrame,
         ResultsContainer = resultsContainer,
         TabLive = tabLive,
         SetHopToggleUI = setHopToggleUI,
+        SetWebhookToggleUI = setWebhookToggleUI,
         ParentContainer = parent,
         DragControllers = dragControllers,
     }
 
     function uiInstance.Destroy()
-        for _, controller in ipairs(dragControllers) do
-            pcall(function()
-                controller.Destroy()
-            end)
+        clearResultConnections()
+        for _, conn in ipairs(connections) do
+            pcall(function() conn:Disconnect() end)
         end
-        dragControllers = {}
+        table.clear(connections)
+        for _, controller in ipairs(dragControllers) do
+            pcall(function() controller.Destroy() end)
+        end
+        table.clear(dragControllers)
         if ScreenGui then
-            pcall(function()
-                ScreenGui:Destroy()
-            end)
+            pcall(function() ScreenGui:Destroy() end)
         end
     end
 
     return uiInstance
 end
 
--- Render Live Scan Results in Tab 4
 function UI.RenderLiveResults(tabLive, scanResult, Config, Constants, Utils)
-    if not tabLive or not scanResult then return end
+    if not tabLive or not tabLive.Parent or not scanResult then return end
     local container = tabLive:FindFirstChild("ResultsContainer")
     if not container then return end
 
-    -- Clear previous items
+    clearResultConnections()
     for _, child in ipairs(container:GetChildren()) do
-        if child:IsA("Frame") then
-            child:Destroy()
-        end
+        if child:IsA("Frame") then child:Destroy() end
     end
 
     local C_CARD = Color3.fromRGB(26, 28, 38)
     local C_TEXT = Color3.fromRGB(240, 240, 245)
     local C_TEXT_MUTED = Color3.fromRGB(150, 155, 170)
     local C_ACCENT = Color3.fromRGB(255, 51, 85)
-
     local itemCount = 0
 
-    -- Render Fruits
-    for _, fruit in ipairs(scanResult.Fruits or {}) do
+    local function addTeleportCard(titleText, descText, btnText, btnColor, targetInstance, fallbackPos, yOffset, notifyMsg, checkAlive)
+        local canTP = (targetInstance ~= nil) or (typeof(fallbackPos) == "Vector3")
         itemCount = itemCount + 1
         local itemFrame = Instance.new("Frame")
         itemFrame.Size = UDim2.new(1, 0, 0, 50)
         itemFrame.BackgroundColor3 = C_CARD
         itemFrame.BorderSizePixel = 0
+        itemFrame.LayoutOrder = itemCount
+        itemFrame.ClipsDescendants = true
         itemFrame.Parent = container
         Instance.new("UICorner", itemFrame).CornerRadius = UDim.new(0, 6)
 
         local title = Instance.new("TextLabel")
-        title.Size = UDim2.new(1, -110, 0, 22)
+        title.Size = UDim2.new(1, canTP and -110 or -16, 0, 22)
         title.Position = UDim2.new(0, 8, 0, 4)
         title.BackgroundTransparency = 1
         title.Font = Enum.Font.GothamBold
-        title.Text = "🍇 " .. fruit.Name .. " (" .. fruit.English .. ")"
+        title.Text = titleText
         title.TextColor3 = C_TEXT
         title.TextSize = 11
+        title.TextTruncate = Enum.TextTruncate.AtEnd
         title.TextXAlignment = Enum.TextXAlignment.Left
         title.Parent = itemFrame
 
         local desc = Instance.new("TextLabel")
-        desc.Size = UDim2.new(1, -110, 0, 18)
+        desc.Size = UDim2.new(1, canTP and -110 or -16, 0, 18)
         desc.Position = UDim2.new(0, 8, 0, 26)
         desc.BackgroundTransparency = 1
         desc.Font = Enum.Font.Gotham
-        desc.Text = "Rarity: " .. fruit.RarityName .. " | Distance: " .. tostring(fruit.Distance) .. "m"
+        desc.Text = descText
         desc.TextColor3 = C_TEXT_MUTED
         desc.TextSize = 10
+        desc.TextTruncate = Enum.TextTruncate.AtEnd
         desc.TextXAlignment = Enum.TextXAlignment.Left
         desc.Parent = itemFrame
 
-        local tpBtn = Instance.new("TextButton")
-        tpBtn.Size = UDim2.new(0, 95, 0, 32)
-        tpBtn.Position = UDim2.new(1, -100, 0.5, -16)
-        tpBtn.BackgroundColor3 = C_ACCENT
-        tpBtn.BorderSizePixel = 0
-        tpBtn.Font = Enum.Font.GothamMedium
-        tpBtn.Text = "Teleport to Fruit ⚡"
-        tpBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-        tpBtn.TextSize = 10
-        tpBtn.Parent = itemFrame
-        Instance.new("UICorner", tpBtn).CornerRadius = UDim.new(0, 6)
+        if canTP then
+            local tpBtn = Instance.new("TextButton")
+            tpBtn.Size = UDim2.new(0, 94, 0, 32)
+            tpBtn.Position = UDim2.new(1, -100, 0.5, -16)
+            tpBtn.BackgroundColor3 = btnColor
+            tpBtn.BorderSizePixel = 0
+            tpBtn.Font = Enum.Font.GothamMedium
+            tpBtn.Text = btnText
+            tpBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+            tpBtn.TextSize = 10
+            tpBtn.TextTruncate = Enum.TextTruncate.AtEnd
+            tpBtn.Parent = itemFrame
+            Instance.new("UICorner", tpBtn).CornerRadius = UDim.new(0, 6)
 
-        tpBtn.MouseButton1Click:Connect(function()
-            pcall(function()
-                local char = Players.LocalPlayer.Character
-                local hrp = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
-                if hrp and fruit.Position then
-                    hrp.CFrame = CFrame.new(fruit.Position + Vector3.new(0, 3, 0))
-                    Utils.Notify("Teleport", "Successfully teleported to the fruit!", 3)
+            resultConnections[#resultConnections + 1] = tpBtn.MouseButton1Click:Connect(function()
+                local livePos, reason = resolveLiveTargetPosition(targetInstance, fallbackPos, Utils, checkAlive)
+                if not livePos then
+                    if reason == "dead" then
+                        Utils.Notify("Target Gone", "Boss has been defeated.", 3)
+                    elseif reason == "gone" then
+                        Utils.Notify("Target Gone", "Target despawned or was picked up.", 3)
+                    else
+                        Utils.Notify("Teleport Error", "Target position unavailable.", 3)
+                    end
+                    return
                 end
-            end)
-        end)
-    end
-
-    -- Render Bosses
-    for _, boss in ipairs(scanResult.Bosses or {}) do
-        itemCount = itemCount + 1
-        local itemFrame = Instance.new("Frame")
-        itemFrame.Size = UDim2.new(1, 0, 0, 50)
-        itemFrame.BackgroundColor3 = C_CARD
-        itemFrame.BorderSizePixel = 0
-        itemFrame.Parent = container
-        Instance.new("UICorner", itemFrame).CornerRadius = UDim.new(0, 6)
-
-        local title = Instance.new("TextLabel")
-        title.Size = UDim2.new(1, -110, 0, 22)
-        title.Position = UDim2.new(0, 8, 0, 4)
-        title.BackgroundTransparency = 1
-        title.Font = Enum.Font.GothamBold
-        title.Text = "👑 " .. boss.Name .. " (" .. boss.English .. ")"
-        title.TextColor3 = C_TEXT
-        title.TextSize = 11
-        title.TextXAlignment = Enum.TextXAlignment.Left
-        title.Parent = itemFrame
-
-        local desc = Instance.new("TextLabel")
-        desc.Size = UDim2.new(1, -110, 0, 18)
-        desc.Position = UDim2.new(0, 8, 0, 26)
-        desc.BackgroundTransparency = 1
-        desc.Font = Enum.Font.Gotham
-        desc.Text = "Type: " .. boss.Type .. " | Health: " .. tostring(boss.HealthPercent) .. "%"
-        desc.TextColor3 = C_TEXT_MUTED
-        desc.TextSize = 10
-        desc.TextXAlignment = Enum.TextXAlignment.Left
-        desc.Parent = itemFrame
-
-        local tpBtn = Instance.new("TextButton")
-        tpBtn.Size = UDim2.new(0, 95, 0, 32)
-        tpBtn.Position = UDim2.new(1, -100, 0.5, -16)
-        tpBtn.BackgroundColor3 = Color3.fromRGB(155, 89, 182)
-        tpBtn.BorderSizePixel = 0
-        tpBtn.Font = Enum.Font.GothamMedium
-        tpBtn.Text = "Teleport to Boss ⚔️"
-        tpBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-        tpBtn.TextSize = 10
-        tpBtn.Parent = itemFrame
-        Instance.new("UICorner", tpBtn).CornerRadius = UDim.new(0, 6)
-
-        tpBtn.MouseButton1Click:Connect(function()
-            pcall(function()
-                local char = Players.LocalPlayer.Character
-                local hrp = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
-                if hrp and boss.Position then
-                    hrp.CFrame = CFrame.new(boss.Position + Vector3.new(0, 10, 0))
-                    Utils.Notify("Teleport", "Successfully teleported to the boss!", 3)
-                end
-            end)
-        end)
-    end
-
-    -- Mirage Island Card
-    if scanResult.Mirage and scanResult.Mirage.Found then
-        itemCount = itemCount + 1
-        local itemFrame = Instance.new("Frame")
-        itemFrame.Size = UDim2.new(1, 0, 0, 44)
-        itemFrame.BackgroundColor3 = Color3.fromRGB(20, 45, 50)
-        itemFrame.BorderSizePixel = 0
-        itemFrame.Parent = container
-        Instance.new("UICorner", itemFrame).CornerRadius = UDim.new(0, 6)
-
-        local title = Instance.new("TextLabel")
-        title.Size = UDim2.new(1, -10, 1, 0)
-        title.Position = UDim2.new(0, 10, 0, 0)
-        title.BackgroundTransparency = 1
-        title.Font = Enum.Font.GothamBold
-        title.Text = "🏝️ Mirage Island is active in the current server!"
-        title.TextColor3 = Color3.fromRGB(0, 255, 240)
-        title.TextSize = 11
-        title.TextXAlignment = Enum.TextXAlignment.Left
-        title.Parent = itemFrame
-    end
-
-    -- Full Moon Card
-    if scanResult.FullMoon and scanResult.FullMoon.IsFullMoon then
-        itemCount = itemCount + 1
-        local itemFrame = Instance.new("Frame")
-        itemFrame.Size = UDim2.new(1, 0, 0, 44)
-        itemFrame.BackgroundColor3 = Color3.fromRGB(50, 45, 20)
-        itemFrame.BorderSizePixel = 0
-        itemFrame.Parent = container
-        Instance.new("UICorner", itemFrame).CornerRadius = UDim.new(0, 6)
-
-        local title = Instance.new("TextLabel")
-        title.Size = UDim2.new(1, -10, 1, 0)
-        title.Position = UDim2.new(0, 10, 0, 0)
-        title.BackgroundTransparency = 1
-        title.Font = Enum.Font.GothamBold
-        title.Text = "🌕 Full Moon is active (100%)!"
-        title.TextColor3 = Color3.fromRGB(255, 215, 0)
-        title.TextSize = 11
-        title.TextXAlignment = Enum.TextXAlignment.Left
-        title.Parent = itemFrame
-    end
-
-    -- Empty state
-    if itemCount == 0 then
-        local emptyFrame = Instance.new("Frame")
-        emptyFrame.Size = UDim2.new(1, 0, 0, 60)
-        emptyFrame.BackgroundColor3 = C_CARD
-        emptyFrame.BorderSizePixel = 0
-        emptyFrame.Parent = container
-        Instance.new("UICorner", emptyFrame).CornerRadius = UDim.new(0, 6)
-
-        local emptyLabel = Instance.new("TextLabel")
-        emptyLabel.Size = UDim2.new(1, -20, 1, 0)
-        emptyLabel.Position = UDim2.new(0, 10, 0, 0)
-        emptyLabel.BackgroundTransparency = 1
-        emptyLabel.Font = Enum.Font.Gotham
-        emptyLabel.Text = "No items matching the filter were detected in this server.\n(If Auto Hop is enabled, the script will move to another server soon.)"
-        emptyLabel.TextColor3 = C_TEXT_MUTED
-        emptyLabel.TextSize = 11
-        emptyLabel.TextWrapped = true
-        emptyLabel.Parent = emptyFrame
-    end
-end
-
--- Scan Results dispatcher
-function UI.HandleScanResults(scanResult, Config, Constants, Utils, Notifier)
-    if not scanResult then return end
-
-    -- Notify fruits
-    for _, fruit in ipairs(scanResult.Fruits or {}) do
-        Notifier.NotifyFruit(fruit, Config, Constants, Utils)
-        if Config.AutoTeleport and fruit.Position then
-            pcall(function()
-                local char = Players.LocalPlayer.Character
-                local hrp = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
-                if hrp then
-                    hrp.CFrame = CFrame.new(fruit.Position + Vector3.new(0, 3, 0))
-                end
+                pcall(function()
+                    local char = Players.LocalPlayer.Character
+                    local hrp = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
+                    if hrp then
+                        hrp.CFrame = CFrame.new(livePos + Vector3.new(0, yOffset or 3, 0))
+                        Utils.Notify("Teleport", notifyMsg, 3)
+                    end
+                end)
             end)
         end
     end
 
-    -- Notify bosses
+    local function addInfoCard(text, bgColor, textColor)
+        itemCount = itemCount + 1
+        local itemFrame = Instance.new("Frame")
+        itemFrame.Size = UDim2.new(1, 0, 0, 40)
+        itemFrame.BackgroundColor3 = bgColor
+        itemFrame.BorderSizePixel = 0
+        itemFrame.LayoutOrder = itemCount
+        itemFrame.Parent = container
+        Instance.new("UICorner", itemFrame).CornerRadius = UDim.new(0, 6)
+
+        local title = Instance.new("TextLabel")
+        title.Size = UDim2.new(1, -16, 1, 0)
+        title.Position = UDim2.new(0, 8, 0, 0)
+        title.BackgroundTransparency = 1
+        title.Font = Enum.Font.GothamBold
+        title.Text = text
+        title.TextColor3 = textColor
+        title.TextSize = 11
+        title.TextWrapped = true
+        title.TextXAlignment = Enum.TextXAlignment.Left
+        title.Parent = itemFrame
+    end
+
+    for _, fruit in ipairs(scanResult.Fruits or {}) do
+        local priceText = (Utils and Utils.FormatNumber and fruit.Price)
+            and (" • $" .. Utils.FormatNumber(fruit.Price)) or ""
+        addTeleportCard(
+            "🍇 " .. fruit.Name,
+            fruit.RarityName .. priceText .. " | " .. tostring(fruit.Distance or 0) .. "m",
+            "TP Fruit ⚡", C_ACCENT, fruit.Instance, fruit.Position, 3, "Teleported to " .. fruit.Name .. "!", false
+        )
+    end
+
+    for _, boss in ipairs(scanResult.Bosses or {}) do
+        addTeleportCard(
+            "👑 " .. boss.Name,
+            "Type: " .. boss.Type .. " | HP: " .. tostring(boss.HealthPercent) .. "% | " .. tostring(boss.Distance or 0) .. "m",
+            "TP Boss ⚔️", Color3.fromRGB(155, 89, 182), boss.Instance, boss.Position, 10, "Teleported to " .. boss.Name .. "!", true
+        )
+    end
+
+    if scanResult.Mirage and scanResult.Mirage.Found then
+        local name = scanResult.Mirage.Name or "Mirage Island"
+        local distTxt = (scanResult.Mirage.Distance and scanResult.Mirage.Distance > 0)
+            and (" | " .. tostring(scanResult.Mirage.Distance) .. "m") or ""
+        if scanResult.Mirage.Position or scanResult.Mirage.Instance then
+            local tpColor = (scanResult.Mirage.Type == "Kitsune")
+                and Color3.fromRGB(41, 128, 185)
+                or Color3.fromRGB(0, 168, 168)
+            addTeleportCard(
+                "🏝️ " .. name,
+                "Event island active" .. distTxt,
+                "TP Island 🏝️", tpColor, scanResult.Mirage.Instance, scanResult.Mirage.Position, 35, "Teleported to " .. name .. "!", false
+            )
+        else
+            addInfoCard("🏝️ " .. name .. " is active in this server!", Color3.fromRGB(20, 45, 50), Color3.fromRGB(0, 255, 240))
+        end
+    end
+
+    if scanResult.FullMoon and scanResult.FullMoon.IsFullMoon then
+        addInfoCard("🌕 " .. (scanResult.FullMoon.Description or "Full Moon Active!"), Color3.fromRGB(50, 45, 20), Color3.fromRGB(255, 215, 0))
+    end
+
+    if scanResult.SwordDealer and scanResult.SwordDealer.Found then
+        local distTxt = (scanResult.SwordDealer.Distance and scanResult.SwordDealer.Distance > 0)
+            and (" | " .. tostring(scanResult.SwordDealer.Distance) .. "m") or ""
+        addTeleportCard(
+            "🗡️ Legendary Sword Dealer",
+            "Sea 2 • Saishi / Oroshi / Shizu" .. distTxt,
+            "TP Dealer ⚔️", Color3.fromRGB(26, 188, 156), scanResult.SwordDealer.Instance, scanResult.SwordDealer.Location, 5, "Teleported to Legendary Sword Dealer!", false
+        )
+    end
+
+    if scanResult.EliteProgress then
+        addInfoCard("📌 Elite Hunter Progress: " .. tostring(scanResult.EliteProgress), Color3.fromRGB(32, 30, 48), C_TEXT)
+    end
+
+    if itemCount == 0 then
+        addInfoCard("No matching targets in this server.", C_CARD, C_TEXT_MUTED)
+    end
+end
+
+function UI.HandleScanResults(scanResult, Config, Constants, Utils, Notifier)
+    if not scanResult then return end
+
+    local autoTeleported = false
+    for _, fruit in ipairs(scanResult.Fruits or {}) do
+        Notifier.NotifyFruit(fruit, Config, Constants, Utils)
+        if Config.AutoTeleport and not autoTeleported then
+            local livePos = resolveLiveTargetPosition(fruit.Instance, fruit.Position, Utils, false)
+            if livePos then
+                local ok = pcall(function()
+                    local char = Players.LocalPlayer.Character
+                    local hrp = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
+                    if hrp then
+                        hrp.CFrame = CFrame.new(livePos + Vector3.new(0, 3, 0))
+                    end
+                end)
+                if ok then
+                    autoTeleported = true
+                end
+            end
+        end
+    end
+
     for _, boss in ipairs(scanResult.Bosses or {}) do
         Notifier.NotifyBoss(boss, Config, Constants, Utils)
     end
 
-    -- Notify Mirage
     if scanResult.Mirage and scanResult.Mirage.Found then
         Notifier.NotifyMirage(scanResult.Mirage, Config, Constants, Utils)
     end
 
-    -- Notify Full Moon
     if scanResult.FullMoon and scanResult.FullMoon.IsFullMoon then
         Notifier.NotifyFullMoon(scanResult.FullMoon, Config, Constants, Utils)
     end
 
-    -- Notify Sword Dealer
     if scanResult.SwordDealer and scanResult.SwordDealer.Found then
         Notifier.NotifySwordDealer(scanResult.SwordDealer, Config, Constants, Utils)
     end
