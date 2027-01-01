@@ -1,8 +1,8 @@
 --[[
     ===================================================================
-    REDZ STYLE BLOX FRUITS FINDER & SERVER HOPPER - MAIN ENTRY LOADER (v2.4)
+    REDZ STYLE BLOX FRUITS FINDER & SERVER HOPPER - MAIN ENTRY LOADER (v2.6.4)
     ===================================================================
-    - Repository: slam27893-del/Script
+    - Repository: kira1-strick/Script
     - Executor: Delta Mobile (Android / iOS) & PC Compatible
     - Loads src/** modules; falls back to standalone bundle.lua if any fail.
     - Re-execution safe: cancels threads, disconnects listeners, cleans
@@ -11,7 +11,7 @@
       after yielding Detector.ScanAll() calls.
 ]]
 
-local REPO_BASE = "https://raw.githubusercontent.com/slam27893-del/Script/main"
+local REPO_BASE = "https://raw.githubusercontent.com/kira1-strick/Script/main"
 local Players = game:GetService("Players")
 local GLOBAL_SESSION_KEY = "__DeltaBloxFruitsFinderSession"
 local GUI_NAME = "DeltaBloxFruitsFinder"
@@ -65,19 +65,19 @@ end
 local function destroyOldGuis()
     for _, parent in ipairs(getGuiParents()) do
         local guard = 0
-        local target = parent:FindFirstChild(GUI_NAME, true)
+        local target = parent:FindFirstChild(GUI_NAME)
         while target and guard < 8 do
             guard = guard + 1
             pcall(function() target:Destroy() end)
-            target = parent:FindFirstChild(GUI_NAME, true)
+            target = parent:FindFirstChild(GUI_NAME)
         end
 
         local floatGuard = 0
-        local floatLeftover = parent:FindFirstChild("DeltaFloatBtn", true)
+        local floatLeftover = parent:FindFirstChild("DeltaFloatBtn")
         while floatLeftover and floatGuard < 8 do
             floatGuard = floatGuard + 1
             pcall(function() floatLeftover:Destroy() end)
-            floatLeftover = parent:FindFirstChild("DeltaFloatBtn", true)
+            floatLeftover = parent:FindFirstChild("DeltaFloatBtn")
         end
     end
 end
@@ -223,17 +223,17 @@ end
 local StartBundle
 
 local function Start()
-    print("[DeltaBlox] Bootstrapping Blox Fruits Finder v2.4...")
+    print("[DeltaBlox] Bootstrapping Blox Fruits Finder v2.6.4...")
 
     local Constants = loadModule("src/core/constants.lua")
-    local Utils = loadModule("src/core/utils.lua")
-    local Config = loadModule("src/config.lua")
-    local Detector = loadModule("src/modules/detector.lua")
-    local Hop = loadModule("src/modules/hop.lua")
-    local Notifier = loadModule("src/modules/notifier.lua")
-    local UI = loadModule("src/modules/ui.lua")
+    local Utils = Constants and loadModule("src/core/utils.lua")
+    local Config = Utils and loadModule("src/config.lua")
+    local Detector = Config and loadModule("src/modules/detector.lua")
+    local Hop = Detector and loadModule("src/modules/hop.lua")
+    local Notifier = Hop and loadModule("src/modules/notifier.lua")
+    local UI = Notifier and loadModule("src/modules/ui.lua")
 
-    if Constants and Utils and Config and Detector and Hop and Notifier and UI then
+    if UI then
         local wasRestart = shutdownPrevious()
         ENV[GLOBAL_SESSION_KEY] = Session
         Session.Hop = Hop
@@ -256,7 +256,7 @@ local function Start()
             end
         end
 
-        Utils.Notify("Delta Blox Fruits", "Modules loaded (v2.4)!", 3)
+        Utils.Notify("Delta Blox Fruits", "Modules loaded (v2.6.4)!", 3)
         local uiInstance = UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, function()
             Session.Destroy()
         end)
@@ -296,7 +296,7 @@ local function Start()
         end
 
         if wasRestart then
-            Utils.Notify("Restarted ✅", "Previous instance removed, v2.4 running.", 4)
+            Utils.Notify("Restarted ✅", "Previous instance removed, v2.6.4 running.", 4)
         end
         print("[MainLoader] Modular initialization complete.")
     else
