@@ -1,5 +1,5 @@
 --[[
-    Blox Fruits Server Finder - User Configuration (v2.6.2 __ServerBrowser + UI Upgrade)
+    Blox Fruits Server Finder - User Configuration (v2.6.3 Auto Pick Team + __ServerBrowser)
     Edit directly or toggle in real-time via the UI.
     Settings are persisted inside executor workspace folder:
       DeltaBloxFruits/DeltaBlox_Config.json
@@ -8,8 +8,8 @@
 ]]
 
 local Config = {
-    -- Internal Config Schema Version (triggers one-time v2.6.2 upgrade from < 28)
-    ConfigVersion = 28,
+    -- Internal Config Schema Version (triggers one-time v2.6.3 upgrade from < 29)
+    ConfigVersion = 29,
 
     -- Discord Webhook Settings
     WebhookURL = "",
@@ -73,7 +73,8 @@ local Config = {
     SkipFullFruit = true,           -- Skip full fruits (never drop) and continue/hop immediately
     FullStorageAction = "Hop",      -- "Hop" (skip & continue hopping) or "Stop" (halt AutoHop)
 
-    -- Alert / Behavior / UI Settings
+    -- Alert / Behavior / Full AFK / UI Settings
+    AutoTeam = "Off",               -- "Off" | "Marines" | "Pirates" (Full AFK auto pick team)
     AutoStayOnFind = true,
     AutoTeleport = false,
     SoundAlert = true,
