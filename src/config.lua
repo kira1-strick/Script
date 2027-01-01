@@ -1,5 +1,5 @@
 --[[
-    Blox Fruits Server Finder - User Configuration (v2.6.3 Auto Pick Team + __ServerBrowser)
+    Blox Fruits Server Finder - User Configuration (v2.6.4 Optimized + Auto Pick Team)
     Edit directly or toggle in real-time via the UI.
     Settings are persisted inside executor workspace folder:
       DeltaBloxFruits/DeltaBlox_Config.json
@@ -8,7 +8,7 @@
 ]]
 
 local Config = {
-    -- Internal Config Schema Version (triggers one-time v2.6.3 upgrade from < 29)
+    -- Internal Config Schema Version (backward-compatible with v2.6.3; upgrades from < 29)
     ConfigVersion = 29,
 
     -- Discord Webhook Settings
