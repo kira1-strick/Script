@@ -1,5 +1,5 @@
 --[[
-    Blox Fruits Utils - Mobile / Delta Optimized (v2.6.3 Patched)
+    Blox Fruits Utils - Mobile / Delta Optimized (v2.6.4 Optimized)
     Handles HTTP requests, clipboard, multitouch-safe dragging, notifications,
     audio, formatting helpers, viewport helper, and safe read-only CommF_ lookup.
 ]]
