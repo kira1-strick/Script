@@ -1,5 +1,5 @@
 --[[
-    Blox Fruits Server Finder - User Configuration (v2.6 Hybrid Fast-Hop Patch)
+    Blox Fruits Server Finder - User Configuration (v2.6.2 __ServerBrowser + UI Upgrade)
     Edit directly or toggle in real-time via the UI.
     Settings are persisted inside executor workspace folder:
       DeltaBloxFruits/DeltaBlox_Config.json
@@ -8,8 +8,8 @@
 ]]
 
 local Config = {
-    -- Internal Config Schema Version (triggers one-time v2.6 hybrid/fast-hop upgrade from < 26)
-    ConfigVersion = 26,
+    -- Internal Config Schema Version (triggers one-time v2.6.2 upgrade from < 28)
+    ConfigVersion = 28,
 
     -- Discord Webhook Settings
     WebhookURL = "",
@@ -33,49 +33,53 @@ local Config = {
     DetectSwordDealer = true,   -- Sea 2 Legendary Sword Dealer (Saishi, Oroshi, Shizu)
 
     -- Optional Read-Only Remote Check (CommF_)
-    -- Disabled by default to avoid extra remote calls / network load.
-    -- When enabled, ONLY executes read-only ("EliteHunter", "Progress") in Sea 3,
-    -- once per server JobId (including negative caching on nil/error/timeout), with timeout.
-    -- Never calls unverified/mutating remotes (e.g., sword dealer buy/check args).
     UseRemoteCheck = false,
     RemoteTimeoutSeconds = 3,   -- Prevent hanging InvokeServer from freezing scan/AutoHop (1..10s)
 
-    -- Server Hopper Settings (v2.5 Anti-429 + Random Matchmaking Fallback)
+    -- Server Hopper Settings (v2.6.2 Anti-773 & Anti-429)
     AutoHop = false,
-    HopDelay = 12,               -- Seconds to wait before hopping (supports fractional/0)
-    MaxServerPlayers = 11,       -- Capped at maxPlayers - 1 so full servers are still excluded
-    MinServerPlayers = 2,        -- Avoids empty page spam while skipping 0-player servers
-    ServerSortOrder = "Asc",     -- "Asc" (open servers on page 1) or "Desc" (high-pop first)
-    ExcludeFullGames = true,     -- Sends excludeFullGames=true to Roblox Games v1 API
-    HopMaxPages = 2,             -- Max API pages per refresh (prevents HTTP 429 burst)
-    ServerPoolTTLSeconds = 180,  -- Reuse cached servers across hops for 3 min (1 API call -> up to 60 hops)
-    HopCacheTTLSeconds = 1800,   -- Expire visited JobId cache entries after 30 minutes
-    RestrictedTTLSeconds = 600,  -- Blacklist JobIds returning Error 773 / Unauthorized for 10 min
-    FallbackRandomTeleport = true, -- If API returns HTTP 429/error, hop via TeleportService:Teleport()
-    DirectRandomHop = false,     -- true = always skip games.roblox.com API and use Roblox matchmaking
+    HopDelay = 12,                  -- Seconds to wait before hopping when holding a target
+    MaxServerPlayers = 10,          -- <=3, <=6, <=8, <=10, or 11 (Any < 12)
+    MinServerPlayers = 2,           -- Used by Games API fallback
+    ServerSortOrder = "Asc",        -- "Asc" or "Desc" (Games API fallback only)
+    ExcludeFullGames = true,        -- Sends excludeFullGames=true to Roblox Games v1 API
+    HopMaxPages = 2,                -- Max API pages per refresh (prevents HTTP 429 burst)
+    ServerPoolTTLSeconds = 180,     -- Reuse cached API servers across hops for 3 min
+    HopCacheTTLSeconds = 1800,      -- Expire visited JobId cache entries after 30 minutes
+    RestrictedTTLSeconds = 600,     -- Blacklist JobIds returning Error 773 / Unauthorized for 10 min
+    FallbackRandomTeleport = false, -- Default false (prevents Error 773 from client TeleportService)
+    DirectRandomHop = false,        -- Default false (matchmaking can trigger Error 773)
+    UseGamesApiFallback = false,    -- Default false (0% HTTP 429); true = optional fallback
 
-    -- Hybrid Hopper & Fast Empty-Server Hop (v2.6)
-    UseHybridHop = true,         -- true = try __ServerBrowser first, then Games v1 API, then random matchmaking
-    PreferServerBrowser = true,  -- Primary source: ReplicatedStorage.__ServerBrowser (0 HTTP requests)
-    BrowserMaxPagesPerFetch = 6, -- Pages to inspect per refresh from __ServerBrowser
-    BrowserTotalPages = 100,     -- Rolling page range for __ServerBrowser (1..100)
-    BrowserCooldownSeconds = 180,-- Disable __ServerBrowser temporarily if missing/erroring
-    FastScanDelay = 1.0,         -- Short settle delay after join before first scan
-    EmptyServerHopDelay = 0.15,  -- Fast hop delay when server has no target / all fruits skipped
+    -- Verified __ServerBrowser Settings (v2.6.2)
+    UseHybridHop = true,            -- true = try __ServerBrowser("list") + ("teleport") first
+    PreferServerBrowser = true,     -- Primary source: ReplicatedStorage.__ServerBrowser (0 HTTP)
+    HopMode = "Random",             -- "Random" | "LowPop" | "LowBounty"
+    HopRegion = "All",              -- "All" | "SG" | "Asia"
+    BrowserCacheTTLSeconds = 120,   -- Reuse __ServerBrowser list across hops (seconds)
+    BrowserListCooldownSeconds = 5, -- Min cooldown between InvokeServer("list") calls
+    BrowserTpWaitSeconds = 8,       -- Wait timeout per candidate teleport
+    BrowserMaxTries = 3,            -- Max candidates attempted per HopOnce
+    BrowserMaxPagesPerFetch = 3,    -- Legacy compatibility
+    BrowserTotalPages = 100,        -- Legacy compatibility
+    BrowserCooldownSeconds = 180,   -- Legacy compatibility
+    FastScanDelay = 0.8,            -- Short settle delay after join before first scan
+    EmptyServerHopDelay = 0.1,      -- Fast hop delay when server has no target / all fruits handled
 
-    -- Auto-Store & Full Storage Handling (v2.6)
-    AutoStoreFruit = true,       -- Try CommF_ StoreFruit after AutoTeleport picks up a fruit tool
-    MaxStoreRetries = 2,         -- Max StoreFruit retry attempts before treating storage as full
-    StoreRetryDelay = 0.3,       -- Seconds between StoreFruit attempts
-    SkipFullFruit = true,        -- Skip full fruits (never drop) and continue/hop immediately
-    FullStorageAction = "Hop",   -- "Hop" (skip & continue hopping) or "Stop" (halt AutoHop)
+    -- Auto-Store & Full Storage Handling
+    AutoStoreFruit = true,          -- Try CommF_ StoreFruit after AutoTeleport picks up a fruit tool
+    MaxStoreRetries = 2,            -- Max StoreFruit retry attempts before treating storage as full
+    StoreRetryDelay = 0.3,          -- Seconds between StoreFruit attempts
+    SkipFullFruit = true,           -- Skip full fruits (never drop) and continue/hop immediately
+    FullStorageAction = "Hop",      -- "Hop" (skip & continue hopping) or "Stop" (halt AutoHop)
 
-    -- Alert / Behavior Settings
+    -- Alert / Behavior / UI Settings
     AutoStayOnFind = true,
     AutoTeleport = false,
     SoundAlert = true,
     NotifyInGame = true,
-    AlertCooldownSeconds = 120, -- Anti-spam cooldown per target inside the same server JobId
+    AlertCooldownSeconds = 120,     -- Anti-spam cooldown per target inside the same server JobId
+    LargeUI = true,                 -- true = 540x352 Large mobile UI, false = Compact 448x298
 
     -- Internal Cache (never persisted to DeltaBlox_Config.json)
     VisitedJobIds = {},
