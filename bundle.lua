@@ -1,6 +1,6 @@
 --[[
     ===================================================================
-    REDZ STYLE BLOX FRUITS FINDER & SERVER HOPPER (DELTA MOBILE v2.6.1)
+    REDZ STYLE BLOX FRUITS FINDER & SERVER HOPPER (DELTA MOBILE v2.6.2)
     ===================================================================
     - Auto-bundled standalone from src/** (zero external module fetch)
     - Target Executor: Delta Mobile (Android / iOS) & PC Compatible
@@ -23,6 +23,13 @@
         FastScanDelay = 0.8s, EmptyServerHopDelay = 0.1s, check InvokeServer("teleport") return
       * HandleScanResults: 0.6s polling (0.1s steps) for picked fruit tool; clears HasTarget when
         all fruits are stored and/or skipped (no other targets) so AutoHop leaves immediately
+    - Patch v2.6.2 (GUI Upgrade + Verified __ServerBrowser + Anti-773):
+      * Enlarged mobile-first UI (540x352 Large <-> 448x298 Compact toggle on TopBar & Hopper tab)
+      * Animated sliding pill toggles (full-row tappable) + Segmented toggle bars
+      * Verified __ServerBrowser:InvokeServer("list") & non-blocking ("teleport", jobId)
+      * Live telemetry card (pool, matching count, cache age, ms) + Refresh Pool + Stop Hop button
+      * FallbackRandomTeleport = false & DirectRandomHop = false defaults (anti-Error 773)
+      * ConfigVersion = 28 auto-upgrade + persisted browserList cache
 ]]
 
 -----------------------------------------------------------------------
@@ -412,7 +419,7 @@ end)()
 local Utils = (function()
 -- src/core/utils.lua
 --[[
-    Blox Fruits Utils - Mobile / Delta Optimized (v2.6.1 Patched)
+    Blox Fruits Utils - Mobile / Delta Optimized (v2.6.2 Patched)
     Handles HTTP requests, clipboard, multitouch-safe dragging, notifications,
     audio, formatting helpers, viewport helper, and safe read-only CommF_ lookup.
 ]]
@@ -1107,7 +1114,7 @@ end
 -- CONFIG PERSISTENCE (DeltaBloxFruits/DeltaBlox_Config.json)
 -- ==========================================
 local DEFAULT_CONFIG_SNAPSHOT = nil
-local CONFIG_SCHEMA_VERSION = 27
+local CONFIG_SCHEMA_VERSION = 28
 local CONFIG_KEYS = {
     "ConfigVersion",
     "WebhookURL",
@@ -1139,6 +1146,12 @@ local CONFIG_KEYS = {
     "UseGamesApiFallback",
     "UseHybridHop",
     "PreferServerBrowser",
+    "HopMode",
+    "HopRegion",
+    "BrowserCacheTTLSeconds",
+    "BrowserListCooldownSeconds",
+    "BrowserTpWaitSeconds",
+    "BrowserMaxTries",
     "BrowserMaxPagesPerFetch",
     "BrowserTotalPages",
     "BrowserCooldownSeconds",
@@ -1154,6 +1167,7 @@ local CONFIG_KEYS = {
     "SoundAlert",
     "NotifyInGame",
     "AlertCooldownSeconds",
+    "LargeUI",
 }
 
 local function isFiniteNumber(v)
@@ -1331,6 +1345,42 @@ function Utils.SanitizeConfig(Config)
         Config.AlertCooldownSeconds = 120
     end
 
+    if Config.HopMode ~= "Random" and Config.HopMode ~= "LowPop" and Config.HopMode ~= "LowBounty" then
+        Config.HopMode = "Random"
+    end
+
+    if Config.HopRegion ~= "All" and Config.HopRegion ~= "SG" and Config.HopRegion ~= "Asia" then
+        Config.HopRegion = "All"
+    end
+
+    if not isFiniteNumber(Config.BrowserCacheTTLSeconds) then
+        Config.BrowserCacheTTLSeconds = 120
+    else
+        Config.BrowserCacheTTLSeconds = math.max(30, math.min(600, math.floor(Config.BrowserCacheTTLSeconds)))
+    end
+
+    if not isFiniteNumber(Config.BrowserListCooldownSeconds) then
+        Config.BrowserListCooldownSeconds = 5
+    else
+        Config.BrowserListCooldownSeconds = math.max(2, math.min(30, math.floor(Config.BrowserListCooldownSeconds)))
+    end
+
+    if not isFiniteNumber(Config.BrowserTpWaitSeconds) then
+        Config.BrowserTpWaitSeconds = 8
+    else
+        Config.BrowserTpWaitSeconds = math.max(4, math.min(20, math.floor(Config.BrowserTpWaitSeconds)))
+    end
+
+    if not isFiniteNumber(Config.BrowserMaxTries) then
+        Config.BrowserMaxTries = 3
+    else
+        Config.BrowserMaxTries = math.max(1, math.min(5, math.floor(Config.BrowserMaxTries)))
+    end
+
+    if type(Config.LargeUI) ~= "boolean" then
+        Config.LargeUI = true
+    end
+
     return Config
 end
 
@@ -1394,15 +1444,35 @@ function Utils.LoadConfig(Config, fileName)
         needsUpgradeSave = true
         print("[DeltaBlox] Upgraded hopper config -> v2.6 (hybrid + fast empty hop + skip full fruit).")
     end
-    if loaded and loadedVersion < CONFIG_SCHEMA_VERSION then
+    if loaded and loadedVersion < 27 then
         -- One-time upgrade to v2.6.1 (0% HTTP 429 default + faster lock/scan/hop timings)
         Config.UseGamesApiFallback = false
         Config.BrowserMaxPagesPerFetch = math.min(tonumber(Config.BrowserMaxPagesPerFetch) or 3, 3)
         Config.FastScanDelay = math.min(tonumber(Config.FastScanDelay) or 0.8, 0.8)
         Config.EmptyServerHopDelay = math.min(tonumber(Config.EmptyServerHopDelay) or 0.1, 0.1)
-        Config.ConfigVersion = CONFIG_SCHEMA_VERSION
+        Config.ConfigVersion = 27
         needsUpgradeSave = true
         print("[DeltaBlox] Upgraded hopper config -> v2.6.1 (zero-429 default + fast hop).")
+    end
+    if loaded and loadedVersion < CONFIG_SCHEMA_VERSION then
+        -- One-time upgrade to v2.6.2 (anti-773 defaults + __ServerBrowser filters + LargeUI)
+        Config.UseHybridHop = true
+        Config.PreferServerBrowser = true
+        Config.FallbackRandomTeleport = false
+        Config.DirectRandomHop = false
+        Config.UseGamesApiFallback = false
+        if Config.HopMode ~= "Random" and Config.HopMode ~= "LowPop" and Config.HopMode ~= "LowBounty" then
+            Config.HopMode = "Random"
+        end
+        if Config.HopRegion ~= "All" and Config.HopRegion ~= "SG" and Config.HopRegion ~= "Asia" then
+            Config.HopRegion = "All"
+        end
+        if type(Config.LargeUI) ~= "boolean" then
+            Config.LargeUI = true
+        end
+        Config.ConfigVersion = CONFIG_SCHEMA_VERSION
+        needsUpgradeSave = true
+        print("[DeltaBlox] Upgraded hopper config -> v2.6.2 (anti-773 + ServerBrowser + LargeUI).")
     end
 
     Utils.SanitizeConfig(Config)
@@ -1470,7 +1540,7 @@ end)()
 local Config = (function()
 -- src/config.lua
 --[[
-    Blox Fruits Server Finder - User Configuration (v2.6.1 Hybrid Zero-429 Fast-Hop)
+    Blox Fruits Server Finder - User Configuration (v2.6.2 __ServerBrowser + UI Upgrade)
     Edit directly or toggle in real-time via the UI.
     Settings are persisted inside executor workspace folder:
       DeltaBloxFruits/DeltaBlox_Config.json
@@ -1479,8 +1549,8 @@ local Config = (function()
 ]]
 
 local Config = {
-    -- Internal Config Schema Version (triggers one-time v2.6.1 zero-429/fast-hop upgrade from < 27)
-    ConfigVersion = 27,
+    -- Internal Config Schema Version (triggers one-time v2.6.2 upgrade from < 28)
+    ConfigVersion = 28,
 
     -- Discord Webhook Settings
     WebhookURL = "",
@@ -1504,50 +1574,53 @@ local Config = {
     DetectSwordDealer = true,   -- Sea 2 Legendary Sword Dealer (Saishi, Oroshi, Shizu)
 
     -- Optional Read-Only Remote Check (CommF_)
-    -- Disabled by default to avoid extra remote calls / network load.
-    -- When enabled, ONLY executes read-only ("EliteHunter", "Progress") in Sea 3,
-    -- once per server JobId (including negative caching on nil/error/timeout), with timeout.
-    -- Never calls unverified/mutating remotes (e.g., sword dealer buy/check args).
     UseRemoteCheck = false,
     RemoteTimeoutSeconds = 3,   -- Prevent hanging InvokeServer from freezing scan/AutoHop (1..10s)
 
-    -- Server Hopper Settings (v2.5 Anti-429 + Random Matchmaking Fallback)
+    -- Server Hopper Settings (v2.6.2 Anti-773 & Anti-429)
     AutoHop = false,
-    HopDelay = 12,               -- Seconds to wait before hopping (supports fractional/0)
-    MaxServerPlayers = 11,       -- Capped at maxPlayers - 1 so full servers are still excluded
-    MinServerPlayers = 2,        -- Avoids empty page spam while skipping 0-player servers
-    ServerSortOrder = "Asc",     -- "Asc" (open servers on page 1) or "Desc" (high-pop first)
-    ExcludeFullGames = true,     -- Sends excludeFullGames=true to Roblox Games v1 API
-    HopMaxPages = 2,             -- Max API pages per refresh (prevents HTTP 429 burst)
-    ServerPoolTTLSeconds = 180,  -- Reuse cached servers across hops for 3 min (1 API call -> up to 60 hops)
-    HopCacheTTLSeconds = 1800,   -- Expire visited JobId cache entries after 30 minutes
-    RestrictedTTLSeconds = 600,  -- Blacklist JobIds returning Error 773 / Unauthorized for 10 min
-    FallbackRandomTeleport = true, -- If API returns HTTP 429/error, hop via TeleportService:Teleport()
-    DirectRandomHop = false,     -- true = always skip __ServerBrowser/API and use Roblox matchmaking
-    UseGamesApiFallback = false, -- false = never hit games.roblox.com (0% HTTP 429); true = optional fallback
+    HopDelay = 12,                  -- Seconds to wait before hopping when holding a target
+    MaxServerPlayers = 10,          -- <=3, <=6, <=8, <=10, or 11 (Any < 12)
+    MinServerPlayers = 2,           -- Used by Games API fallback
+    ServerSortOrder = "Asc",        -- "Asc" or "Desc" (Games API fallback only)
+    ExcludeFullGames = true,        -- Sends excludeFullGames=true to Roblox Games v1 API
+    HopMaxPages = 2,                -- Max API pages per refresh (prevents HTTP 429 burst)
+    ServerPoolTTLSeconds = 180,     -- Reuse cached API servers across hops for 3 min
+    HopCacheTTLSeconds = 1800,      -- Expire visited JobId cache entries after 30 minutes
+    RestrictedTTLSeconds = 600,     -- Blacklist JobIds returning Error 773 / Unauthorized for 10 min
+    FallbackRandomTeleport = false, -- Default false (prevents Error 773 from client TeleportService)
+    DirectRandomHop = false,        -- Default false (matchmaking can trigger Error 773)
+    UseGamesApiFallback = false,    -- Default false (0% HTTP 429); true = optional fallback
 
-    -- Hybrid Hopper & Fast Empty-Server Hop (v2.6.1)
-    UseHybridHop = true,         -- true = try __ServerBrowser first, then random matchmaking (API only if enabled)
-    PreferServerBrowser = true,  -- Primary source: ReplicatedStorage.__ServerBrowser (0 HTTP requests)
-    BrowserMaxPagesPerFetch = 3, -- Pages to inspect per refresh from __ServerBrowser (stops early on match)
-    BrowserTotalPages = 100,     -- Rolling page range for __ServerBrowser (1..100)
-    BrowserCooldownSeconds = 180,-- Disable __ServerBrowser temporarily if missing/erroring
-    FastScanDelay = 0.8,         -- Short settle delay after join before first scan
-    EmptyServerHopDelay = 0.1,   -- Fast hop delay when server has no target / all fruits handled
+    -- Verified __ServerBrowser Settings (v2.6.2)
+    UseHybridHop = true,            -- true = try __ServerBrowser("list") + ("teleport") first
+    PreferServerBrowser = true,     -- Primary source: ReplicatedStorage.__ServerBrowser (0 HTTP)
+    HopMode = "Random",             -- "Random" | "LowPop" | "LowBounty"
+    HopRegion = "All",              -- "All" | "SG" | "Asia"
+    BrowserCacheTTLSeconds = 120,   -- Reuse __ServerBrowser list across hops (seconds)
+    BrowserListCooldownSeconds = 5, -- Min cooldown between InvokeServer("list") calls
+    BrowserTpWaitSeconds = 8,       -- Wait timeout per candidate teleport
+    BrowserMaxTries = 3,            -- Max candidates attempted per HopOnce
+    BrowserMaxPagesPerFetch = 3,    -- Legacy compatibility
+    BrowserTotalPages = 100,        -- Legacy compatibility
+    BrowserCooldownSeconds = 180,   -- Legacy compatibility
+    FastScanDelay = 0.8,            -- Short settle delay after join before first scan
+    EmptyServerHopDelay = 0.1,      -- Fast hop delay when server has no target / all fruits handled
 
-    -- Auto-Store & Full Storage Handling (v2.6)
-    AutoStoreFruit = true,       -- Try CommF_ StoreFruit after AutoTeleport picks up a fruit tool
-    MaxStoreRetries = 2,         -- Max StoreFruit retry attempts before treating storage as full
-    StoreRetryDelay = 0.3,       -- Seconds between StoreFruit attempts
-    SkipFullFruit = true,        -- Skip full fruits (never drop) and continue/hop immediately
-    FullStorageAction = "Hop",   -- "Hop" (skip & continue hopping) or "Stop" (halt AutoHop)
+    -- Auto-Store & Full Storage Handling
+    AutoStoreFruit = true,          -- Try CommF_ StoreFruit after AutoTeleport picks up a fruit tool
+    MaxStoreRetries = 2,            -- Max StoreFruit retry attempts before treating storage as full
+    StoreRetryDelay = 0.3,          -- Seconds between StoreFruit attempts
+    SkipFullFruit = true,           -- Skip full fruits (never drop) and continue/hop immediately
+    FullStorageAction = "Hop",      -- "Hop" (skip & continue hopping) or "Stop" (halt AutoHop)
 
-    -- Alert / Behavior Settings
+    -- Alert / Behavior / UI Settings
     AutoStayOnFind = true,
     AutoTeleport = false,
     SoundAlert = true,
     NotifyInGame = true,
-    AlertCooldownSeconds = 120, -- Anti-spam cooldown per target inside the same server JobId
+    AlertCooldownSeconds = 120,     -- Anti-spam cooldown per target inside the same server JobId
+    LargeUI = true,                 -- true = 540x352 Large mobile UI, false = Compact 448x298
 
     -- Internal Cache (never persisted to DeltaBlox_Config.json)
     VisitedJobIds = {},
@@ -2267,7 +2340,7 @@ end)()
 local Hop = (function()
 -- src/modules/hop.lua
 --[[
-    Blox Fruits Server Hopper Module (v2.6.1 Hybrid Zero-429 Fast-Hop)
+    Blox Fruits Server Hopper Module (v2.6.2 Verified __ServerBrowser + Anti-773)
     - Fixes stuck HTTP 429 loops on Delta Mobile / shared Wi-Fi / ISP CGNAT IPs:
       1. Persistent DeltaBlox_HopCache.json v2 (saves visited, Error 773 restricted
          blacklist, remaining serverPool, and active HTTP 429 cooldown across hops).
@@ -2318,6 +2391,65 @@ local consecutive429 = 0
 local lastNotifyAt = {}
 local browserPageCursor = math.random(1, 90)
 local browserDisabledUntil = 0
+
+local unpackFn = table.unpack or unpack
+local browserRef = nil
+local browserList = {}       -- { { id = "...", c = 4, b = 123456, r = "Singapore" }, ... }
+local browserFetchedAt = 0   -- os.time()
+local browserPlaceId = ""
+local lastListCallAt = 0     -- os.clock()
+local lastBrowserTpAt = 0    -- os.clock()
+local lastFetchMs = 0
+local lastStatusText = "Idle"
+local lastStatusKind = "info"
+local statusListener = nil
+local isHopOnceRunning = false
+local stopHopReq = false
+local lastTpFailedFlag = false
+local MAX_PERSISTED_BROWSER = 150
+
+local ASIA_KEYS = {
+    "singapore", "hong kong", "japan", "tokyo", "osaka",
+    "india", "mumbai", "korea", "seoul", "taiwan",
+    "indonesia", "jakarta", "malaysia", "philippines",
+    "thailand", "vietnam",
+}
+
+local function setStatus(msg, kind)
+    lastStatusText = tostring(msg or "")
+    lastStatusKind = tostring(kind or "info")
+    if statusListener then
+        pcall(statusListener, lastStatusText, lastStatusKind)
+    end
+end
+
+function Hop.SetStatusListener(fn)
+    statusListener = (type(fn) == "function") and fn or nil
+end
+
+function Hop.IsHopOnceRunning()
+    return isHopOnceRunning
+end
+
+function Hop.StopHopOnce()
+    stopHopReq = true
+    setStatus("Stopping hop...", "warn")
+end
+
+local function matchRegion(regionStr, filterMode)
+    if not filterMode or filterMode == "All" then return true end
+    local r = string.lower(tostring(regionStr or ""))
+    if r == "" then return false end
+    if filterMode == "SG" then
+        return r:find("singapore", 1, true) ~= nil or r == "sg"
+    elseif filterMode == "Asia" then
+        for _, key in ipairs(ASIA_KEYS) do
+            if r:find(key, 1, true) then return true end
+        end
+        return false
+    end
+    return true
+end
 
 local lastPlaceId = nil
 local lastConfig = nil
@@ -2371,8 +2503,8 @@ local function getPoolTTL(Config)
 end
 
 local function canUseRandomFallback(Config)
-    if not Config then return true end
-    return (Config.FallbackRandomTeleport ~= false) or (Config.DirectRandomHop == true)
+    if not Config then return false end
+    return (Config.FallbackRandomTeleport == true) or (Config.DirectRandomHop == true)
 end
 
 local function clearPool(resetCursor)
@@ -2525,6 +2657,40 @@ local function loadHistory(Utils, Config)
         end
     end
 
+    -- Also restore persisted __ServerBrowser list if fresh for current placeId
+    if type(readfile) == "function" and type(isfile) == "function" then
+        local path = getHistoryPath(Utils, true)
+        local okExists, exists = pcall(isfile, path)
+        if okExists and exists then
+            pcall(function()
+                local data = Utils.JsonDecode(readfile(path))
+                if type(data) ~= "table" then return end
+                local bTTL = (Config and tonumber(Config.BrowserCacheTTLSeconds)) or 120
+                local bAt = tonumber(data.browserFetchedAt) or 0
+                if tostring(data.browserPlaceId or "") == tostring(lastPlaceId or game.PlaceId)
+                    and type(data.browserList) == "table"
+                    and bAt > 0 and (now - bAt) >= 0 and (now - bAt) <= bTTL then
+                    local restored = {}
+                    for _, entry in ipairs(data.browserList) do
+                        if type(entry) == "table" and type(entry.id) == "string" and entry.id ~= "" then
+                            restored[#restored + 1] = {
+                                id = entry.id,
+                                c = tonumber(entry.c) or 99,
+                                b = tonumber(entry.b) or 0,
+                                r = tostring(entry.r or ""),
+                            }
+                        end
+                    end
+                    if #restored > 0 then
+                        browserList = restored
+                        browserFetchedAt = bAt
+                        browserPlaceId = tostring(lastPlaceId or game.PlaceId)
+                    end
+                end
+            end)
+        end
+    end
+
     pruneVisited(ttl)
     pruneRestricted(restrictedTTL)
     if game.JobId and game.JobId ~= "" then
@@ -2542,6 +2708,19 @@ end
 local function saveHistory(Utils)
     if type(writefile) == "function" and Utils then
         local path = getHistoryPath(Utils, false)
+        local bSnap = {}
+        local bLimit = math.min(#browserList, MAX_PERSISTED_BROWSER)
+        for i = 1, bLimit do
+            local entry = browserList[i]
+            if entry and type(entry.id) == "string" and entry.id ~= "" then
+                bSnap[#bSnap + 1] = {
+                    id = entry.id,
+                    c = tonumber(entry.c) or 0,
+                    b = tonumber(entry.b) or 0,
+                    r = tostring(entry.r or ""),
+                }
+            end
+        end
         local payload = {
             version = 2,
             visited = visitedServers,
@@ -2550,6 +2729,9 @@ local function saveHistory(Utils)
             poolMeta = serverPoolMeta,
             poolSavedAt = serverPoolSavedEpoch,
             rateLimitUntilEpoch = rateLimitUntilEpoch,
+            browserList = bSnap,
+            browserFetchedAt = browserFetchedAt,
+            browserPlaceId = browserPlaceId,
         }
         local ok = pcall(function()
             writefile(path, Utils.JsonEncode(payload))
@@ -2665,31 +2847,92 @@ function Hop.GetPoolCount()
     return #serverPool
 end
 
+local function getEligibleBrowserServers(Config)
+    local maxCapCfg = math.max(1, math.min(11, math.floor(tonumber(Config and Config.MaxServerPlayers) or 10)))
+    local regionFilter = (Config and Config.HopRegion) or "All"
+    local eligible = {}
+    local curJob = tostring(game.JobId or "")
+    for _, entry in ipairs(browserList) do
+        local id = entry.id
+        local cnt = tonumber(entry.c) or 0
+        if id ~= "" and id ~= curJob
+            and not visitedServers[id]
+            and not restrictedJobIds[id]
+            and cnt >= 1 and cnt <= maxCapCfg and cnt < 12
+            and matchRegion(entry.r, regionFilter) then
+            eligible[#eligible + 1] = entry
+        end
+    end
+    return eligible
+end
+
+local function pickBrowserCandidate(list, Config)
+    if #list == 0 then return nil end
+    local mode = (Config and Config.HopMode) or "Random"
+    if mode == "LowPop" then
+        table.sort(list, function(a, b)
+            if a.c ~= b.c then return a.c < b.c end
+            return (a.b or 0) < (b.b or 0)
+        end)
+        return list[1]
+    elseif mode == "LowBounty" then
+        table.sort(list, function(a, b)
+            if (a.b or 0) ~= (b.b or 0) then return (a.b or 0) < (b.b or 0) end
+            return a.c < b.c
+        end)
+        return list[1]
+    end
+    return list[math.random(1, #list)]
+end
+
+function Hop.GetEligibleCount(Config)
+    pruneVisited(getCacheTTL(Config))
+    pruneRestricted(getRestrictedTTL(Config))
+    return #getEligibleBrowserServers(Config or lastConfig)
+end
+
 function Hop.GetStatus()
     local restrictedCount = 0
     for _ in pairs(restrictedJobIds) do restrictedCount = restrictedCount + 1 end
     local visitedCount = 0
     for _ in pairs(visitedServers) do visitedCount = visitedCount + 1 end
+    local eligibleCount = #getEligibleBrowserServers(lastConfig)
+    local cacheAge = (browserFetchedAt > 0) and math.max(0, os.time() - browserFetchedAt) or -1
     return {
         IsHopping = isHoppingActive,
+        IsHopOnceRunning = isHopOnceRunning,
         IsTeleporting = isTeleportLocked(),
         PoolCount = #serverPool,
+        BrowserCount = #browserList,
+        EligibleCount = eligibleCount,
+        CacheAge = cacheAge,
+        LastMs = lastFetchMs,
+        LastTarget = lastAttemptedJobId,
+        LastStatus = lastStatusText,
+        LastStatusKind = lastStatusKind,
         RestrictedCount = restrictedCount,
         VisitedCount = visitedCount,
         RateLimitLeft = math.max(0, math.ceil(rateLimitUntil - os.clock())),
+        CooldownLeft = math.max(0, math.ceil(nextHopAllowedAt - os.clock())),
         HistoryPath = getHistoryPath(lastUtils, false),
     }
 end
 
 function Hop.ClearCache(Utils)
+    stopHopReq = true
     table.clear(visitedServers)
     table.clear(restrictedJobIds)
+    table.clear(browserList)
+    browserFetchedAt = 0
+    browserPlaceId = ""
+    lastListCallAt = 0
     clearPool(true)
     rateLimitUntil = 0
     rateLimitUntilEpoch = 0
     nextHopAllowedAt = 0
     consecutive429 = 0
     browserDisabledUntil = 0
+    setStatus("Cache cleared", "info")
     if game.JobId and game.JobId ~= "" then
         visitedServers[game.JobId] = os.time()
     end
@@ -2757,108 +3000,241 @@ local function fetchServerList(placeId, Config, Utils, cursor)
 end
 
 local function getServerBrowserRemote()
+    if browserRef and browserRef.Parent then
+        return browserRef
+    end
     local remote = ReplicatedStorage:FindFirstChild("__ServerBrowser")
     if remote and remote:IsA("RemoteFunction") then
+        browserRef = remote
         return remote
     end
     if remote then
         local ok, isFn = pcall(function() return type(remote.InvokeServer) == "function" end)
-        if ok and isFn then return remote end
+        if ok and isFn then
+            browserRef = remote
+            return remote
+        end
+    end
+    for _, inst in ipairs(ReplicatedStorage:GetDescendants()) do
+        if inst:IsA("RemoteFunction") and string.find(string.lower(inst.Name), "serverbrowser", 1, true) then
+            browserRef = inst
+            return inst
+        end
     end
     return nil
 end
 
-local function fetchFromServerBrowser(placeId, Config, Utils, currentMeta)
-    if os.clock() < browserDisabledUntil then
-        return nil, "Browser cooldown"
+local function invokeWithTimeout(remote, timeoutSec, ...)
+    local n = select("#", ...)
+    local args = { ... }
+    local done = false
+    local okCall, resCall = false, nil
+    task.spawn(function()
+        okCall, resCall = pcall(function()
+            return remote:InvokeServer(unpackFn(args, 1, n))
+        end)
+        done = true
+    end)
+    local deadline = os.clock() + math.max(1, tonumber(timeoutSec) or 5.5)
+    while not done and os.clock() < deadline do
+        if stopHopReq then return false, "stopped" end
+        task.wait(0.05)
+    end
+    if not done then
+        return false, "timeout"
+    end
+    return okCall, resCall
+end
+
+local function fetchBrowserListInternal(Config, Utils, forceRefresh)
+    local ttl = (Config and tonumber(Config.BrowserCacheTTLSeconds)) or 120
+    local listCd = (Config and tonumber(Config.BrowserListCooldownSeconds)) or 5
+    local age = os.time() - browserFetchedAt
+    if (not forceRefresh) and #browserList > 0 and age >= 0 and age <= ttl
+        and browserPlaceId == tostring(lastPlaceId or game.PlaceId) then
+        return true, #browserList
     end
 
     local browser = getServerBrowserRemote()
     if not browser then
-        local cd = (Config and tonumber(Config.BrowserCooldownSeconds)) or 180
-        browserDisabledUntil = os.clock() + cd
-        return nil, "__ServerBrowser unavailable"
+        browserDisabledUntil = os.clock() + 15
+        setStatus("__ServerBrowser tidak ditemukan", "err")
+        return false, "__ServerBrowser unavailable"
     end
 
-    local reqMax = (Config and tonumber(Config.MaxServerPlayers)) or 11
-    local reqMin = (Config and tonumber(Config.MinServerPlayers)) or 2
-    local maxPages = math.max(1, math.min(20, math.floor((Config and tonumber(Config.BrowserMaxPagesPerFetch)) or 3)))
-    local totalPages = math.max(10, math.min(200, math.floor((Config and tonumber(Config.BrowserTotalPages)) or 100)))
+    local waitSteps = { 0, listCd, listCd + 1, listCd + 3 }
+    for idx, stepWait in ipairs(waitSteps) do
+        if stopHopReq then return false, "stopped" end
+        local needWait = math.max(stepWait, (lastListCallAt > 0) and ((lastListCallAt + listCd) - os.clock()) or 0)
+        if needWait > 0.05 then
+            setStatus(string.format("Cooldown list %.1fs [%d/%d]...", needWait, idx, #waitSteps), "warn")
+            local endAt = os.clock() + needWait
+            while (not stopHopReq) and os.clock() < endAt do
+                task.wait(0.15)
+            end
+            if stopHopReq then return false, "stopped" end
+        end
 
-    local preferred = {}
-    local fallback = {}
-    local seen = {}
-    local anyTable = false
-
-    for _ = 1, maxPages do
-        local page = browserPageCursor
-        browserPageCursor = (page % totalPages) + 1
-
-        local ok, result = pcall(function()
-            return browser:InvokeServer(page)
-        end)
+        setStatus(string.format("Fetch list [%d/%d]...", idx, #waitSteps), "info")
+        local t0 = os.clock()
+        lastListCallAt = t0
+        local ok, result = invokeWithTimeout(browser, 5.5, "list")
+        lastFetchMs = math.floor((os.clock() - t0) * 1000)
 
         if ok and type(result) == "table" then
-            anyTable = true
+            local parsed = {}
             for srvId, info in pairs(result) do
-                if type(srvId) == "string" and srvId ~= "" and srvId ~= game.JobId
-                    and not visitedServers[srvId]
-                    and not restrictedJobIds[srvId]
-                    and not seen[srvId] then
-                    local playing = 0
-                    local maxCap = 12
-                    if type(info) == "table" then
-                        playing = tonumber(info.Count or info.playing or info.Players or info.playerCount) or 0
-                        maxCap = tonumber(info.MaxPlayers or info.maxPlayers) or 12
-                    end
-                    local allowedMax = math.min(reqMax, maxCap - 1)
-                    if playing >= 1 and playing < maxCap then
-                        seen[srvId] = true
-                        local entry = {
-                            id = srvId,
-                            playing = playing,
-                            maxPlayers = maxCap,
-                            tier = (playing >= reqMin and playing <= allowedMax) and 1 or 2,
-                            source = "browser",
-                        }
-                        if entry.tier == 1 then
-                            preferred[#preferred + 1] = entry
-                        else
-                            fallback[#fallback + 1] = entry
-                        end
+                if type(srvId) == "string" and #srvId >= 8 and type(info) == "table" then
+                    parsed[#parsed + 1] = {
+                        id = srvId,
+                        c = tonumber(info.Count or info.playing or info.Players or info.playerCount) or 99,
+                        b = tonumber(info.Bounty or info.bounty) or 0,
+                        r = tostring(info.Region or info.region or "?"),
+                    }
+                end
+            end
+            if #parsed > 0 then
+                browserList = parsed
+                browserFetchedAt = os.time()
+                browserPlaceId = tostring(lastPlaceId or game.PlaceId)
+                saveHistory(Utils or lastUtils)
+                local elig = #getEligibleBrowserServers(Config)
+                setStatus(string.format("OK %d srv (%d cocok, %dms)", #parsed, elig, lastFetchMs), "ok")
+                return true, #parsed
+            end
+        end
+    end
+
+    setStatus("Gagal fetch __ServerBrowser (list nil)", "err")
+    return false, "browser list empty"
+end
+
+function Hop.RefreshBrowserPool(placeId, Config, Utils, force)
+    lastPlaceId = tonumber(placeId) or game.PlaceId
+    lastConfig = Config or lastConfig
+    lastUtils = Utils or lastUtils
+    ensureHistoryLoaded(lastUtils, lastConfig)
+    stopHopReq = false
+    return fetchBrowserListInternal(lastConfig, lastUtils, force ~= false)
+end
+
+local function doBrowserHopSequence(Config, Utils)
+    local browser = getServerBrowserRemote()
+    if not browser then
+        setStatus("__ServerBrowser tidak ditemukan", "err")
+        return false, "__ServerBrowser unavailable"
+    end
+
+    local okList, listErr = fetchBrowserListInternal(Config, Utils, false)
+    if not okList then
+        return false, listErr
+    end
+
+    local maxTries = math.max(1, math.min(5, math.floor(tonumber(Config and Config.BrowserMaxTries) or 3)))
+    local tpWait = math.max(4, math.min(20, tonumber(Config and Config.BrowserTpWaitSeconds) or 8))
+
+    for tryIdx = 1, maxTries do
+        if stopHopReq then
+            setStatus("Hop dibatalkan", "warn")
+            return false, "stopped"
+        end
+
+        pruneVisited(getCacheTTL(Config))
+        pruneRestricted(getRestrictedTTL(Config))
+        local eligible = getEligibleBrowserServers(Config)
+        if #eligible == 0 then
+            setStatus("0 server cocok filter, refresh list...", "warn")
+            local okRef = fetchBrowserListInternal(Config, Utils, true)
+            if not okRef then break end
+            eligible = getEligibleBrowserServers(Config)
+            if #eligible == 0 then
+                setStatus("Tidak ada server cocok filter!", "err")
+                return false, "No matching browser server"
+            end
+        end
+
+        local cand = pickBrowserCandidate(eligible, Config)
+        if not cand then break end
+
+        local sinceTp = os.clock() - lastBrowserTpAt
+        if lastBrowserTpAt > 0 and sinceTp < 2.0 then
+            local endWait = os.clock() + (2.0 - sinceTp)
+            while (not stopHopReq) and os.clock() < endWait do
+                task.wait(0.1)
+            end
+            if stopHopReq then return false, "stopped" end
+        end
+
+        visitedServers[cand.id] = os.time()
+        saveHistory(Utils)
+
+        isTeleporting = true
+        teleportStartedAt = os.clock()
+        lastAttemptedJobId = cand.id
+        lastTpFailedFlag = false
+        lastBrowserTpAt = os.clock()
+
+        local shortId = string.sub(cand.id, 1, 8)
+        setStatus(string.format("[%d/%d] TP -> %s (%d/12 %s)", tryIdx, maxTries, shortId, cand.c, cand.r ~= "" and cand.r or "?"), "info")
+        notify(Utils, "tp_go", "Delta Hopper", string.format("TP -> %s (%d/12)", shortId, cand.c), 3)
+
+        local invDone = false
+        local invOk, invRes = false, nil
+        task.spawn(function()
+            invOk, invRes = pcall(function()
+                return browser:InvokeServer("teleport", cand.id)
+            end)
+            invDone = true
+        end)
+
+        local deadline = os.clock() + tpWait
+        local failedNow = false
+        while os.clock() < deadline do
+            if stopHopReq then
+                isTeleporting = false
+                lastAttemptedJobId = nil
+                setStatus("Hop dibatalkan", "warn")
+                return false, "stopped"
+            end
+            if lastTpFailedFlag then
+                failedNow = true
+                break
+            end
+            if invDone then
+                if (not invOk) or invRes == false then
+                    failedNow = true
+                    break
+                end
+                if type(invRes) == "string" then
+                    local low = string.lower(invRes)
+                    if low:find("fail", 1, true)
+                        or low:find("full", 1, true)
+                        or low:find("error", 1, true)
+                        or low:find("cooldown", 1, true) then
+                        failedNow = true
+                        break
                     end
                 end
             end
-        elseif not ok then
-            break
+            task.wait(0.2)
         end
 
-        if #preferred >= 1 or (#preferred + #fallback) >= 10 then
-            break
+        isTeleporting = false
+        if stopHopReq then
+            lastAttemptedJobId = nil
+            setStatus("Hop dibatalkan", "warn")
+            return false, "stopped"
+        end
+        if failedNow then
+            setStatus(string.format("%s gagal/penuh, coba lain...", shortId), "warn")
+        else
+            setStatus(string.format("Belum pindah dari %s, coba lain...", shortId), "warn")
         end
     end
 
-    if not anyTable then
-        local cd = (Config and tonumber(Config.BrowserCooldownSeconds)) or 180
-        browserDisabledUntil = os.clock() + cd
-        return nil, "__ServerBrowser error"
-    end
-
-    if #preferred > 0 or #fallback > 0 then
-        shuffleList(fallback)
-        shuffleList(preferred)
-        table.clear(serverPool)
-        for _, e in ipairs(fallback) do serverPool[#serverPool + 1] = e end
-        for _, e in ipairs(preferred) do serverPool[#serverPool + 1] = e end
-        serverPoolUpdatedAt = os.clock()
-        serverPoolSavedEpoch = os.time()
-        serverPoolMeta = currentMeta
-        local chosen = table.remove(serverPool)
-        saveHistory(Utils)
-        return chosen.id, chosen
-    end
-
-    return nil, "No browser server matched"
+    lastAttemptedJobId = nil
+    setStatus("Semua percobaan gagal, tunggu cooldown", "err")
+    return false, "exhausted"
 end
 
 function Hop.FindNextServer(placeId, Config, Utils)
@@ -2873,14 +3249,7 @@ function Hop.FindNextServer(placeId, Config, Utils)
         return pooledId, pooledSrv
     end
 
-    -- 1. Hybrid Primary: Blox Fruits internal __ServerBrowser (0 HTTP requests)
-    if Config and Config.UseHybridHop ~= false and Config.PreferServerBrowser ~= false then
-        local browserId, browserSrv = fetchFromServerBrowser(lastPlaceId, Config, Utils, currentMeta)
-        if browserId then
-            return browserId, browserSrv
-        end
-    end
-
+    -- 1. Verified __ServerBrowser is executed via doBrowserHopSequence() inside HopOnce().
     -- 2. Optional Games V1 API fallback (disabled by default -> 0% HTTP 429)
     if not (Config and Config.UseGamesApiFallback == true) then
         return nil, "Browser unavailable - random hop"
@@ -3025,6 +3394,7 @@ local function ensureFailListener()
         if failedPlayer and failedPlayer ~= Players.LocalPlayer then return end
 
         local badId = lastAttemptedJobId
+        lastTpFailedFlag = true
         isTeleporting = false
         lastAttemptedJobId = nil
 
@@ -3094,6 +3464,11 @@ function Hop.TeleportToJobId(placeId, targetJobId, Utils, source)
             end)
             if okBrowser and resBrowser ~= false then
                 return true
+            end
+            if not (lastConfig and lastConfig.FallbackRandomTeleport == true) then
+                isTeleporting = false
+                lastAttemptedJobId = nil
+                return false, "Browser teleport rejected"
             end
             warn("[DeltaHopper] __ServerBrowser teleport rejected; falling back to TeleportToPlaceInstance.")
         end
@@ -3168,6 +3543,9 @@ function Hop.HopOnce(placeId, Config, Utils)
     if not lastConfig or not lastUtils then
         return false, "Missing Config or Utils"
     end
+    if isHopOnceRunning then
+        return false, "Hop already running"
+    end
 
     ensureHistoryLoaded(lastUtils, lastConfig)
     ensureFailListener()
@@ -3177,27 +3555,52 @@ function Hop.HopOnce(placeId, Config, Utils)
 
     local waitLeft = nextHopAllowedAt - os.clock()
     if waitLeft > 0 then
+        setStatus(string.format("Cooldown %ds...", math.ceil(waitLeft)), "warn")
         notify(lastUtils, "tp_wait", "Delta Hopper", string.format("Cooling down (%ds) before next hop...", math.ceil(waitLeft)), 3)
         return false, string.format("Cooldown %ds", math.ceil(waitLeft))
     end
 
-    if lastConfig.DirectRandomHop == true then
-        return Hop.TeleportToRandomServer(lastPlaceId, lastUtils, "direct")
-    end
+    stopHopReq = false
+    isHopOnceRunning = true
+    local ok, res = false, nil
 
-    local targetId, srvOrErr = Hop.FindNextServer(lastPlaceId, lastConfig, lastUtils)
-    if targetId then
-        local source = (type(srvOrErr) == "table") and srvOrErr.source or "api"
-        return Hop.TeleportToJobId(lastPlaceId, targetId, lastUtils, source)
-    end
-    local errMsg = srvOrErr
+    local runOk, runErr = pcall(function()
+        if lastConfig.DirectRandomHop == true then
+            setStatus("Direct random matchmaking...", "warn")
+            ok, res = Hop.TeleportToRandomServer(lastPlaceId, lastUtils, "direct")
+            return
+        end
 
-    if lastConfig.FallbackRandomTeleport ~= false then
-        return Hop.TeleportToRandomServer(lastPlaceId, lastUtils, errMsg)
-    end
+        if lastConfig.UseHybridHop ~= false and lastConfig.PreferServerBrowser ~= false then
+            ok, res = doBrowserHopSequence(lastConfig, lastUtils)
+            if ok or res == "stopped" then
+                return
+            end
+        end
 
-    notify(lastUtils, "hop_err", "Delta Hopper", tostring(errMsg or "No available server found."), 4)
-    return false, errMsg or "No server found"
+        if lastConfig.UseGamesApiFallback == true then
+            setStatus("Fallback Games V1 API...", "warn")
+            local targetId, srvOrErr = Hop.FindNextServer(lastPlaceId, lastConfig, lastUtils)
+            if targetId then
+                local source = (type(srvOrErr) == "table") and srvOrErr.source or "api"
+                ok, res = Hop.TeleportToJobId(lastPlaceId, targetId, lastUtils, source)
+                return
+            end
+            res = srvOrErr
+        end
+
+        if lastConfig.FallbackRandomTeleport == true then
+            setStatus("Fallback TeleportService (Risk 773)...", "warn")
+            ok, res = Hop.TeleportToRandomServer(lastPlaceId, lastUtils, res)
+        end
+    end)
+
+    isHopOnceRunning = false
+    if not runOk then
+        setStatus("Hop error: " .. tostring(runErr), "err")
+        return false, runErr
+    end
+    return ok, res
 end
 
 function Hop.StartAutoHop(placeId, Config, Utils, scanCallback, onStopCallback)
@@ -3306,6 +3709,7 @@ end
 
 function Hop.StopAutoHop()
     isHoppingActive = false
+    stopHopReq = true
     if currentHopThread then
         pcall(task.cancel, currentHopThread)
         currentHopThread = nil
@@ -3318,8 +3722,10 @@ end
 
 function Hop.Destroy()
     Hop.StopAutoHop()
+    isHopOnceRunning = false
     isTeleporting = false
     lastAttemptedJobId = nil
+    statusListener = nil
     if teleportFailConn then
         pcall(function() teleportFailConn:Disconnect() end)
         teleportFailConn = nil
@@ -3672,18 +4078,17 @@ end)()
 local UI = (function()
 -- src/modules/ui.lua
 --[[
-    Blox Fruits UI Module - Redz Hub Style (Delta Mobile v2.6.1 Patched)
-    - Folder-isolated Config (DeltaBloxFruits/DeltaBlox_Config.json) + Inspect Remotes button
-    - gethui() -> CoreGui -> PlayerGui safe parenting chain
-    - 3-state Fruit Filter cycler (RareOnly -> MythicalOnly -> All) synced with NotifyAllFruits
-    - Non-blocking Scan Now with debounce & live-instance position TP resolution
-    - Mirage / Kitsune Island TP card when position/instance exists
-    - Clear Hop Cache & Unload Script buttons + live Players.MaxPlayers counter
-    - Narrow-phone responsive sidebar truncation, auto-sized helpCard, clipped TextBox
+    Blox Fruits UI Module - Redz Hub Style (Delta Mobile v2.6.2 Upgraded)
+    - Enlarged mobile-first layout: Large 540x352 (default) <-> Compact 448x298 toggle
+    - Animated sliding pill toggles (entire row tappable for thumbs)
+    - Segmented toggle bars (Hop Mode, Region, Player Cap, Fruit Filter, Full Storage, API Sort)
+    - Live __ServerBrowser telemetry card + Refresh Pool + Hop/Stop button
+    - Floating 56x56 button with live AutoHop indicator dot
     - Full connection tracking & clean Destroy() (0 ghost listeners on re-execute)
 ]]
 
 local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
 
 local UI = {}
 
@@ -3827,9 +4232,22 @@ local function resolveLiveTargetPosition(targetInstance, fallbackPos, Utils, che
     return nil, "nopos"
 end
 
+local function addStroke(inst, color, thickness)
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = color
+    stroke.Thickness = thickness or 1
+    stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    stroke.Parent = inst
+    return stroke
+end
+
 function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
     UI.DestroyOldGuis()
     clearResultConnections()
+
+    if Config.LargeUI == nil then
+        Config.LargeUI = true
+    end
 
     local connections = {}
     local function trackConn(conn)
@@ -3854,45 +4272,51 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
         return nil
     end
 
-    local viewport = Utils.GetViewport()
-    local BASE_W, BASE_H = 440, 295
-    local fitScale = 1
-    if viewport.X > 40 and viewport.Y > 40 then
-        fitScale = math.min(1, (viewport.X - 16) / BASE_W, (viewport.Y - 16) / BASE_H)
-    end
-    if fitScale < 0.7 then fitScale = 0.7 end
-
-    local WIN_W = math.floor(BASE_W * fitScale)
-    local WIN_H = math.floor(BASE_H * fitScale)
-    local startX = math.max(8, math.floor((viewport.X - WIN_W) / 2))
-    local startY = math.max(8, math.floor((viewport.Y - WIN_H) / 2))
-
-    local C_BG = Color3.fromRGB(17, 18, 24)
-    local C_TOPBAR = Color3.fromRGB(23, 24, 32)
-    local C_CARD = Color3.fromRGB(26, 28, 38)
+    local C_BG = Color3.fromRGB(16, 17, 23)
+    local C_TOPBAR = Color3.fromRGB(22, 24, 33)
+    local C_CARD = Color3.fromRGB(26, 29, 40)
+    local C_CARD_DARK = Color3.fromRGB(20, 22, 30)
+    local C_STROKE = Color3.fromRGB(43, 47, 64)
     local C_ACCENT = Color3.fromRGB(255, 51, 85)
-    local C_TEXT = Color3.fromRGB(240, 240, 245)
-    local C_TEXT_MUTED = Color3.fromRGB(150, 155, 170)
+    local C_TEXT = Color3.fromRGB(242, 244, 248)
+    local C_TEXT_MUTED = Color3.fromRGB(150, 157, 174)
     local C_GREEN = Color3.fromRGB(46, 204, 113)
-    local C_GRAY = Color3.fromRGB(60, 65, 80)
+    local C_AMBER = Color3.fromRGB(241, 196, 15)
+    local C_RED = Color3.fromRGB(231, 76, 60)
+    local C_GRAY = Color3.fromRGB(54, 60, 79)
+    local C_BTN_SEC = Color3.fromRGB(42, 47, 64)
 
-    -- 1. Floating Toggle Button (52x52, multitouch-safe draggable)
+    local function computeWindowMetrics(isLarge)
+        local vp = Utils.GetViewport()
+        local baseW = isLarge and 540 or 448
+        local baseH = isLarge and 352 or 298
+        local scale = 1
+        if vp.X > 40 and vp.Y > 40 then
+            scale = math.min(1.06, (vp.X - 18) / baseW, (vp.Y - 18) / baseH)
+        end
+        if scale < 0.68 then scale = 0.68 end
+        local w = math.floor(baseW * scale)
+        local h = math.floor(baseH * scale)
+        local sx = math.max(8, math.floor((vp.X - w) / 2))
+        local sy = math.max(8, math.floor((vp.Y - h) / 2))
+        return w, h, sx, sy, scale
+    end
+
+    local WIN_W, WIN_H, startX, startY = computeWindowMetrics(Config.LargeUI ~= false)
+
+    -- 1. Floating Toggle Button (56x56 + AutoHop status dot)
     local FloatButton = Instance.new("ImageButton")
     FloatButton.Name = "DeltaFloatBtn"
-    FloatButton.Size = UDim2.new(0, 52, 0, 52)
-    FloatButton.Position = UDim2.new(0, 15, 0.35, 0)
+    FloatButton.Size = UDim2.new(0, 56, 0, 56)
+    FloatButton.Position = UDim2.new(0, 14, 0.35, 0)
     FloatButton.BackgroundColor3 = C_BG
     FloatButton.BorderSizePixel = 0
     FloatButton.AutoButtonColor = false
     FloatButton.Active = true
     FloatButton.ZIndex = 1000
     FloatButton.Parent = ScreenGui
-
-    Instance.new("UICorner", FloatButton).CornerRadius = UDim.new(0, 26)
-    local FloatStroke = Instance.new("UIStroke")
-    FloatStroke.Color = C_ACCENT
-    FloatStroke.Thickness = 2
-    FloatStroke.Parent = FloatButton
+    Instance.new("UICorner", FloatButton).CornerRadius = UDim.new(0, 28)
+    addStroke(FloatButton, C_ACCENT, 2)
 
     local FloatIcon = Instance.new("TextLabel")
     FloatIcon.Name = "Icon"
@@ -3900,10 +4324,21 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
     FloatIcon.BackgroundTransparency = 1
     FloatIcon.Font = Enum.Font.GothamBold
     FloatIcon.Text = "🍎"
-    FloatIcon.TextSize = 26
+    FloatIcon.TextSize = 27
     FloatIcon.TextColor3 = Color3.fromRGB(255, 255, 255)
     FloatIcon.ZIndex = 1001
     FloatIcon.Parent = FloatButton
+
+    local FloatStatusDot = Instance.new("Frame")
+    FloatStatusDot.Name = "StatusDot"
+    FloatStatusDot.Size = UDim2.new(0, 14, 0, 14)
+    FloatStatusDot.Position = UDim2.new(1, -13, 1, -13)
+    FloatStatusDot.BackgroundColor3 = Config.AutoHop and C_GREEN or C_GRAY
+    FloatStatusDot.BorderSizePixel = 0
+    FloatStatusDot.ZIndex = 1002
+    FloatStatusDot.Parent = FloatButton
+    Instance.new("UICorner", FloatStatusDot).CornerRadius = UDim.new(1, 0)
+    addStroke(FloatStatusDot, C_BG, 2)
 
     local floatDrag = Utils.MakeDraggable(FloatButton, FloatButton, true)
 
@@ -3919,60 +4354,97 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
     MainFrame.Active = true
     MainFrame.ZIndex = 900
     MainFrame.Parent = ScreenGui
+    Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 12)
+    addStroke(MainFrame, C_STROKE, 1.5)
 
-    Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 10)
-    local MainStroke = Instance.new("UIStroke")
-    MainStroke.Color = Color3.fromRGB(40, 42, 55)
-    MainStroke.Thickness = 1.5
-    MainStroke.Parent = MainFrame
-
-    -- Header / TopBar
+    -- TopBar (42px)
     local TopBar = Instance.new("Frame")
     TopBar.Name = "TopBar"
-    TopBar.Size = UDim2.new(1, 0, 0, 38)
+    TopBar.Size = UDim2.new(1, 0, 0, 42)
     TopBar.BackgroundColor3 = C_TOPBAR
     TopBar.BorderSizePixel = 0
     TopBar.Active = true
     TopBar.Parent = MainFrame
-    Instance.new("UICorner", TopBar).CornerRadius = UDim.new(0, 10)
+    Instance.new("UICorner", TopBar).CornerRadius = UDim.new(0, 12)
+
+    local TopBarBottomFill = Instance.new("Frame")
+    TopBarBottomFill.Size = UDim2.new(1, 0, 0, 10)
+    TopBarBottomFill.Position = UDim2.new(0, 0, 1, -10)
+    TopBarBottomFill.BackgroundColor3 = C_TOPBAR
+    TopBarBottomFill.BorderSizePixel = 0
+    TopBarBottomFill.Parent = TopBar
+
+    local TopDivider = Instance.new("Frame")
+    TopDivider.Size = UDim2.new(1, 0, 0, 1)
+    TopDivider.Position = UDim2.new(0, 0, 1, -1)
+    TopDivider.BackgroundColor3 = C_STROKE
+    TopDivider.BorderSizePixel = 0
+    TopDivider.Parent = TopBar
 
     local mainDrag = Utils.MakeDraggable(TopBar, MainFrame, true)
 
     local TitleDot = Instance.new("Frame")
-    TitleDot.Size = UDim2.new(0, 8, 0, 8)
-    TitleDot.Position = UDim2.new(0, 10, 0.5, -4)
+    TitleDot.Size = UDim2.new(0, 9, 0, 9)
+    TitleDot.Position = UDim2.new(0, 12, 0.5, -4)
     TitleDot.BackgroundColor3 = C_ACCENT
     TitleDot.BorderSizePixel = 0
     TitleDot.Parent = TopBar
     Instance.new("UICorner", TitleDot).CornerRadius = UDim.new(1, 0)
 
     local Title = Instance.new("TextLabel")
-    Title.Size = UDim2.new(1, -64, 1, 0)
-    Title.Position = UDim2.new(0, 24, 0, 0)
+    Title.Size = UDim2.new(1, -148, 1, 0)
+    Title.Position = UDim2.new(0, 28, 0, 0)
     Title.BackgroundTransparency = 1
     Title.Font = Enum.Font.GothamBold
-    Title.Text = "REDZ STYLE • BLOX FRUITS FINDER v2.6.1"
+    Title.Text = "REDZ STYLE • BLOX FRUITS v2.6.2"
     Title.TextColor3 = C_TEXT
-    Title.TextSize = 12
+    Title.TextSize = 13
     Title.TextTruncate = Enum.TextTruncate.AtEnd
     Title.TextXAlignment = Enum.TextXAlignment.Left
     Title.Parent = TopBar
 
+    local SizeBtn = Instance.new("TextButton")
+    SizeBtn.Size = UDim2.new(0, 38, 0, 28)
+    SizeBtn.Position = UDim2.new(1, -112, 0.5, -14)
+    SizeBtn.BackgroundColor3 = Color3.fromRGB(35, 39, 54)
+    SizeBtn.BorderSizePixel = 0
+    SizeBtn.Font = Enum.Font.GothamBold
+    SizeBtn.Text = (Config.LargeUI ~= false) and "⤡ M" or "⤢ L"
+    SizeBtn.TextColor3 = C_TEXT
+    SizeBtn.TextSize = 11
+    SizeBtn.Parent = TopBar
+    Instance.new("UICorner", SizeBtn).CornerRadius = UDim.new(0, 7)
+
+    local MinBtn = Instance.new("TextButton")
+    MinBtn.Size = UDim2.new(0, 30, 0, 28)
+    MinBtn.Position = UDim2.new(1, -70, 0.5, -14)
+    MinBtn.BackgroundColor3 = Color3.fromRGB(35, 39, 54)
+    MinBtn.BorderSizePixel = 0
+    MinBtn.Font = Enum.Font.GothamBold
+    MinBtn.Text = "—"
+    MinBtn.TextColor3 = C_TEXT_MUTED
+    MinBtn.TextSize = 13
+    MinBtn.Parent = TopBar
+    Instance.new("UICorner", MinBtn).CornerRadius = UDim.new(0, 7)
+
     local CloseBtn = Instance.new("TextButton")
-    CloseBtn.Size = UDim2.new(0, 28, 0, 28)
-    CloseBtn.Position = UDim2.new(1, -34, 0.5, -14)
-    CloseBtn.BackgroundColor3 = Color3.fromRGB(35, 38, 50)
+    CloseBtn.Size = UDim2.new(0, 30, 0, 28)
+    CloseBtn.Position = UDim2.new(1, -36, 0.5, -14)
+    CloseBtn.BackgroundColor3 = Color3.fromRGB(48, 30, 38)
+    CloseBtn.BorderSizePixel = 0
     CloseBtn.Font = Enum.Font.GothamBold
     CloseBtn.Text = "✕"
-    CloseBtn.TextColor3 = C_TEXT_MUTED
+    CloseBtn.TextColor3 = C_ACCENT
     CloseBtn.TextSize = 13
     CloseBtn.Parent = TopBar
-    Instance.new("UICorner", CloseBtn).CornerRadius = UDim.new(0, 6)
+    Instance.new("UICorner", CloseBtn).CornerRadius = UDim.new(0, 7)
 
-    trackConn(CloseBtn.MouseButton1Click:Connect(function()
+    local function hideToFloat()
         MainFrame.Visible = false
-        Utils.Notify("Delta Blox Fruits", "UI hidden. Tap 🍎 to show it again.", 3)
-    end))
+        Utils.Notify("Delta Blox Fruits", "UI disembunyikan. Tap 🍎 untuk membuka lagi.", 3)
+    end
+    trackConn(MinBtn.MouseButton1Click:Connect(hideToFloat))
+    trackConn(CloseBtn.MouseButton1Click:Connect(hideToFloat))
 
     trackConn(FloatButton.MouseButton1Click:Connect(function()
         if floatDrag.WasDragged then
@@ -3982,14 +4454,15 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
         MainFrame.Visible = not MainFrame.Visible
     end))
 
-    -- Status Bar (live Players.MaxPlayers)
+    -- Status / InfoBar (28px)
     local InfoBar = Instance.new("Frame")
-    InfoBar.Size = UDim2.new(1, -20, 0, 24)
-    InfoBar.Position = UDim2.new(0, 10, 0, 42)
-    InfoBar.BackgroundColor3 = C_CARD
+    InfoBar.Size = UDim2.new(1, -20, 0, 28)
+    InfoBar.Position = UDim2.new(0, 10, 0, 48)
+    InfoBar.BackgroundColor3 = C_CARD_DARK
     InfoBar.BorderSizePixel = 0
     InfoBar.Parent = MainFrame
-    Instance.new("UICorner", InfoBar).CornerRadius = UDim.new(0, 5)
+    Instance.new("UICorner", InfoBar).CornerRadius = UDim.new(0, 7)
+    addStroke(InfoBar, C_STROKE, 1)
 
     local InfoText = Instance.new("TextLabel")
     InfoText.Size = UDim2.new(1, -16, 1, 0)
@@ -4004,8 +4477,16 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
 
     local function refreshInfoBar()
         local cap = Utils.GetMaxPlayers and Utils.GetMaxPlayers() or 12
-        InfoText.Text = string.format("🌊 Sea %d | 👥 %d/%d | 🆔 %s",
-            Utils.GetCurrentSea(), #Players:GetPlayers(), cap, string.sub(tostring(game.JobId), 1, 10) .. "...")
+        local poolInfo = ""
+        if Hop and Hop.GetStatus then
+            local st = Hop.GetStatus()
+            local total = st.BrowserCount or st.PoolCount or 0
+            if total > 0 then
+                poolInfo = string.format(" | 🌐 %d srv (%d cocok)", total, st.EligibleCount or 0)
+            end
+        end
+        InfoText.Text = string.format("🌊 Sea %d | 👥 %d/%d | 🆔 %s%s",
+            Utils.GetCurrentSea(), #Players:GetPlayers(), cap, string.sub(tostring(game.JobId), 1, 8), poolInfo)
     end
     refreshInfoBar()
 
@@ -4014,24 +4495,31 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
         task.defer(refreshInfoBar)
     end))
 
-    -- Sidebar & Content
-    local SIDEBAR_W = math.max(94, math.floor(WIN_W * 0.27))
+    local SIDEBAR_W = math.max(92, math.min(130, math.floor(WIN_W * 0.23)))
 
     local TabContainer = Instance.new("Frame")
-    TabContainer.Size = UDim2.new(0, SIDEBAR_W, 1, -74)
-    TabContainer.Position = UDim2.new(0, 10, 0, 70)
+    TabContainer.Size = UDim2.new(0, SIDEBAR_W, 1, -90)
+    TabContainer.Position = UDim2.new(0, 10, 0, 82)
     TabContainer.BackgroundColor3 = C_TOPBAR
     TabContainer.BorderSizePixel = 0
     TabContainer.Parent = MainFrame
-    Instance.new("UICorner", TabContainer).CornerRadius = UDim.new(0, 6)
+    Instance.new("UICorner", TabContainer).CornerRadius = UDim.new(0, 8)
+    addStroke(TabContainer, C_STROKE, 1)
 
     local ContentContainer = Instance.new("Frame")
-    ContentContainer.Size = UDim2.new(1, -(SIDEBAR_W + 25), 1, -74)
-    ContentContainer.Position = UDim2.new(0, SIDEBAR_W + 15, 0, 70)
+    ContentContainer.Size = UDim2.new(1, -(SIDEBAR_W + 26), 1, -90)
+    ContentContainer.Position = UDim2.new(0, SIDEBAR_W + 16, 0, 82)
     ContentContainer.BackgroundTransparency = 1
     ContentContainer.Parent = MainFrame
 
     local tabButtons = {}
+    local pageOrderCounter = {}
+
+    local function nextOrder(page)
+        local n = (pageOrderCounter[page] or 0) + 1
+        pageOrderCounter[page] = n
+        return n
+    end
 
     local function createTab(id)
         local page = Instance.new("ScrollingFrame")
@@ -4039,7 +4527,7 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
         page.Size = UDim2.new(1, 0, 1, 0)
         page.BackgroundTransparency = 1
         page.BorderSizePixel = 0
-        page.ScrollBarThickness = 4
+        page.ScrollBarThickness = 5
         page.ScrollBarImageColor3 = C_ACCENT
         page.Visible = false
         page.CanvasSize = UDim2.new(0, 0, 0, 0)
@@ -4053,8 +4541,8 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
 
         local padding = Instance.new("UIPadding")
         padding.PaddingTop = UDim.new(0, 2)
-        padding.PaddingBottom = UDim.new(0, 10)
-        padding.PaddingRight = UDim.new(0, 4)
+        padding.PaddingBottom = UDim.new(0, 12)
+        padding.PaddingRight = UDim.new(0, 6)
         padding.Parent = page
 
         return page
@@ -4078,7 +4566,7 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
             item.page.Visible = isActive
             local btn = tabButtons[item.id]
             if btn then
-                btn.BackgroundColor3 = isActive and C_ACCENT or Color3.fromRGB(24, 26, 34)
+                btn.BackgroundColor3 = isActive and C_ACCENT or Color3.fromRGB(28, 31, 42)
                 btn.TextColor3 = isActive and Color3.fromRGB(255, 255, 255) or C_TEXT_MUTED
             end
         end
@@ -4086,28 +4574,29 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
 
     local tabLayout = Instance.new("UIListLayout")
     tabLayout.SortOrder = Enum.SortOrder.LayoutOrder
-    tabLayout.Padding = UDim.new(0, 4)
+    tabLayout.Padding = UDim.new(0, 5)
     tabLayout.Parent = TabContainer
 
     local tabPad = Instance.new("UIPadding")
-    tabPad.PaddingTop = UDim.new(0, 6)
-    tabPad.PaddingLeft = UDim.new(0, 6)
-    tabPad.PaddingRight = UDim.new(0, 6)
+    tabPad.PaddingTop = UDim.new(0, 7)
+    tabPad.PaddingLeft = UDim.new(0, 7)
+    tabPad.PaddingRight = UDim.new(0, 7)
     tabPad.Parent = TabContainer
 
     for idx, item in ipairs(tabList) do
         local btn = Instance.new("TextButton")
         btn.Name = item.id .. "Btn"
-        btn.Size = UDim2.new(1, 0, 0, 34)
-        btn.BackgroundColor3 = (idx == 1) and C_ACCENT or Color3.fromRGB(24, 26, 34)
+        btn.LayoutOrder = idx
+        btn.Size = UDim2.new(1, 0, 0, 38)
+        btn.BackgroundColor3 = (idx == 1) and C_ACCENT or Color3.fromRGB(28, 31, 42)
         btn.BorderSizePixel = 0
-        btn.Font = Enum.Font.GothamMedium
+        btn.Font = Enum.Font.GothamBold
         btn.Text = item.label
         btn.TextColor3 = (idx == 1) and Color3.fromRGB(255, 255, 255) or C_TEXT_MUTED
-        btn.TextSize = (fitScale < 0.85) and 11 or 12
+        btn.TextSize = 12
         btn.TextTruncate = Enum.TextTruncate.AtEnd
         btn.Parent = TabContainer
-        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
 
         tabButtons[item.id] = btn
         trackConn(btn.MouseButton1Click:Connect(function()
@@ -4115,70 +4604,250 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
         end))
     end
 
-    local function createToggle(parentPage, text, defaultVal, callback)
-        local frame = Instance.new("Frame")
-        frame.Size = UDim2.new(1, 0, 0, 36)
+    -- ==========================================
+    -- UI COMPONENT HELPERS
+    -- ==========================================
+    local function createSectionHeader(parentPage, text)
+        local lbl = Instance.new("TextLabel")
+        lbl.LayoutOrder = nextOrder(parentPage)
+        lbl.Size = UDim2.new(1, 0, 0, 18)
+        lbl.BackgroundTransparency = 1
+        lbl.Font = Enum.Font.GothamBold
+        lbl.Text = text
+        lbl.TextColor3 = C_ACCENT
+        lbl.TextSize = 10
+        lbl.TextXAlignment = Enum.TextXAlignment.Left
+        lbl.Parent = parentPage
+        return lbl
+    end
+
+    local function createToggle(parentPage, text, subText, defaultVal, callback)
+        local hasSub = (type(subText) == "string" and subText ~= "")
+        local rowH = hasSub and 46 or 38
+
+        local frame = Instance.new("TextButton")
+        frame.LayoutOrder = nextOrder(parentPage)
+        frame.Size = UDim2.new(1, 0, 0, rowH)
         frame.BackgroundColor3 = C_CARD
         frame.BorderSizePixel = 0
+        frame.AutoButtonColor = false
+        frame.Text = ""
         frame.Parent = parentPage
-        Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 6)
+        Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
+        local rowStroke = addStroke(frame, C_STROKE, 1)
 
         local label = Instance.new("TextLabel")
-        label.Size = UDim2.new(1, -56, 1, 0)
-        label.Position = UDim2.new(0, 10, 0, 0)
+        label.Size = UDim2.new(1, -68, 0, 18)
+        label.Position = hasSub and UDim2.new(0, 11, 0, 6) or UDim2.new(0, 11, 0.5, -9)
         label.BackgroundTransparency = 1
-        label.Font = Enum.Font.Gotham
+        label.Font = Enum.Font.GothamMedium
         label.Text = text
         label.TextColor3 = C_TEXT
-        label.TextSize = 11
+        label.TextSize = 12
         label.TextTruncate = Enum.TextTruncate.AtEnd
         label.TextXAlignment = Enum.TextXAlignment.Left
         label.Parent = frame
 
-        local toggleBtn = Instance.new("TextButton")
-        toggleBtn.Size = UDim2.new(0, 38, 0, 22)
-        toggleBtn.Position = UDim2.new(1, -44, 0.5, -11)
-        toggleBtn.BackgroundColor3 = defaultVal and C_GREEN or C_GRAY
-        toggleBtn.BorderSizePixel = 0
-        toggleBtn.Font = Enum.Font.GothamBold
-        toggleBtn.Text = defaultVal and "ON" or "OFF"
-        toggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-        toggleBtn.TextSize = 10
-        toggleBtn.Parent = frame
-        Instance.new("UICorner", toggleBtn).CornerRadius = UDim.new(0, 11)
-
-        local state = defaultVal
-        local function setVisual(newVal)
-            state = newVal
-            toggleBtn.BackgroundColor3 = state and C_GREEN or C_GRAY
-            toggleBtn.Text = state and "ON" or "OFF"
+        if hasSub then
+            local sub = Instance.new("TextLabel")
+            sub.Size = UDim2.new(1, -68, 0, 14)
+            sub.Position = UDim2.new(0, 11, 0, 25)
+            sub.BackgroundTransparency = 1
+            sub.Font = Enum.Font.Gotham
+            sub.Text = subText
+            sub.TextColor3 = C_TEXT_MUTED
+            sub.TextSize = 10
+            sub.TextTruncate = Enum.TextTruncate.AtEnd
+            sub.TextXAlignment = Enum.TextXAlignment.Left
+            sub.Parent = frame
         end
 
-        trackConn(toggleBtn.MouseButton1Click:Connect(function()
-            setVisual(not state)
+        local track = Instance.new("Frame")
+        track.Size = UDim2.new(0, 48, 0, 24)
+        track.Position = UDim2.new(1, -58, 0.5, -12)
+        track.BackgroundColor3 = defaultVal and C_GREEN or C_GRAY
+        track.BorderSizePixel = 0
+        track.Parent = frame
+        Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
+
+        local knob = Instance.new("Frame")
+        knob.Size = UDim2.new(0, 18, 0, 18)
+        knob.Position = defaultVal and UDim2.new(1, -21, 0.5, -9) or UDim2.new(0, 3, 0.5, -9)
+        knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+        knob.BorderSizePixel = 0
+        knob.Parent = track
+        Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+
+        local state = (defaultVal == true)
+        local function setVisual(newVal, instant)
+            state = (newVal == true)
+            local targetTrack = state and C_GREEN or C_GRAY
+            local targetPos = state and UDim2.new(1, -21, 0.5, -9) or UDim2.new(0, 3, 0.5, -9)
+            rowStroke.Color = state and Color3.fromRGB(46, 120, 82) or C_STROKE
+            if instant then
+                track.BackgroundColor3 = targetTrack
+                knob.Position = targetPos
+            else
+                local ok = pcall(function()
+                    local ti = TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+                    TweenService:Create(track, ti, { BackgroundColor3 = targetTrack }):Play()
+                    TweenService:Create(knob, ti, { Position = targetPos }):Play()
+                end)
+                if not ok then
+                    track.BackgroundColor3 = targetTrack
+                    knob.Position = targetPos
+                end
+            end
+        end
+
+        setVisual(state, true)
+
+        trackConn(frame.MouseButton1Click:Connect(function()
+            setVisual(not state, false)
             if callback then callback(state) end
         end))
 
-        return frame, setVisual
+        return frame, function(v) setVisual(v, false) end
     end
 
-    local function createButton(parentPage, text, color, callback)
+    local function createSegmented(parentPage, titleText, options, initialVal, onSelect)
+        local container = Instance.new("Frame")
+        container.LayoutOrder = nextOrder(parentPage)
+        container.Size = UDim2.new(1, 0, 0, 56)
+        container.BackgroundColor3 = C_CARD
+        container.BorderSizePixel = 0
+        container.Parent = parentPage
+        Instance.new("UICorner", container).CornerRadius = UDim.new(0, 8)
+        addStroke(container, C_STROKE, 1)
+
+        local lbl = Instance.new("TextLabel")
+        lbl.Size = UDim2.new(1, -20, 0, 16)
+        lbl.Position = UDim2.new(0, 10, 0, 5)
+        lbl.BackgroundTransparency = 1
+        lbl.Font = Enum.Font.GothamMedium
+        lbl.Text = titleText
+        lbl.TextColor3 = C_TEXT_MUTED
+        lbl.TextSize = 10
+        lbl.TextXAlignment = Enum.TextXAlignment.Left
+        lbl.Parent = container
+
+        local bar = Instance.new("Frame")
+        bar.Size = UDim2.new(1, -16, 0, 28)
+        bar.Position = UDim2.new(0, 8, 0, 22)
+        bar.BackgroundColor3 = C_CARD_DARK
+        bar.BorderSizePixel = 0
+        bar.Parent = container
+        Instance.new("UICorner", bar).CornerRadius = UDim.new(0, 6)
+
+        local grid = Instance.new("UIListLayout")
+        grid.FillDirection = Enum.FillDirection.Horizontal
+        grid.SortOrder = Enum.SortOrder.LayoutOrder
+        grid.Padding = UDim.new(0, 3)
+        grid.Parent = bar
+
+        local pad = Instance.new("UIPadding")
+        pad.PaddingLeft = UDim.new(0, 3)
+        pad.PaddingRight = UDim.new(0, 3)
+        pad.PaddingTop = UDim.new(0, 3)
+        pad.PaddingBottom = UDim.new(0, 3)
+        pad.Parent = bar
+
+        local btns = {}
+        local count = #options
+        local function paint(activeVal)
+            for _, opt in ipairs(options) do
+                local b = btns[opt.value]
+                if b then
+                    local active = (opt.value == activeVal)
+                    b.BackgroundColor3 = active and (opt.color or C_ACCENT) or Color3.fromRGB(30, 33, 45)
+                    b.TextColor3 = active and Color3.fromRGB(255, 255, 255) or C_TEXT_MUTED
+                    b.Font = active and Enum.Font.GothamBold or Enum.Font.GothamMedium
+                end
+            end
+        end
+
+        for i, opt in ipairs(options) do
+            local b = Instance.new("TextButton")
+            b.LayoutOrder = i
+            b.Size = UDim2.new(1 / count, -3, 1, 0)
+            b.BackgroundColor3 = Color3.fromRGB(30, 33, 45)
+            b.BorderSizePixel = 0
+            b.Text = opt.label
+            b.TextSize = 11
+            b.TextTruncate = Enum.TextTruncate.AtEnd
+            b.Parent = bar
+            Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
+            btns[opt.value] = b
+
+            trackConn(b.MouseButton1Click:Connect(function()
+                paint(opt.value)
+                if onSelect then onSelect(opt.value) end
+            end))
+        end
+
+        paint(initialVal)
+        return container, paint
+    end
+
+    local function createButton(parentPage, text, color, callback, height)
         local btn = Instance.new("TextButton")
-        btn.Size = UDim2.new(1, 0, 0, 34)
-        btn.BackgroundColor3 = color or C_CARD
+        btn.LayoutOrder = nextOrder(parentPage)
+        btn.Size = UDim2.new(1, 0, 0, height or 36)
+        btn.BackgroundColor3 = color or C_BTN_SEC
         btn.BorderSizePixel = 0
-        btn.Font = Enum.Font.GothamMedium
+        btn.Font = Enum.Font.GothamBold
         btn.Text = text
         btn.TextColor3 = Color3.fromRGB(255, 255, 255)
         btn.TextSize = 12
         btn.TextTruncate = Enum.TextTruncate.AtEnd
         btn.Parent = parentPage
-        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
-
+        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
         trackConn(btn.MouseButton1Click:Connect(function()
             if callback then callback() end
         end))
         return btn
+    end
+
+    local function createButtonRow(parentPage, leftDef, rightDef)
+        local row = Instance.new("Frame")
+        row.LayoutOrder = nextOrder(parentPage)
+        row.Size = UDim2.new(1, 0, 0, 36)
+        row.BackgroundTransparency = 1
+        row.Parent = parentPage
+
+        local lBtn = Instance.new("TextButton")
+        lBtn.Size = UDim2.new(0.5, -3, 1, 0)
+        lBtn.Position = UDim2.new(0, 0, 0, 0)
+        lBtn.BackgroundColor3 = leftDef.color or C_BTN_SEC
+        lBtn.BorderSizePixel = 0
+        lBtn.Font = Enum.Font.GothamBold
+        lBtn.Text = leftDef.text
+        lBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        lBtn.TextSize = 11
+        lBtn.TextTruncate = Enum.TextTruncate.AtEnd
+        lBtn.Parent = row
+        Instance.new("UICorner", lBtn).CornerRadius = UDim.new(0, 8)
+        trackConn(lBtn.MouseButton1Click:Connect(function()
+            if leftDef.callback then leftDef.callback() end
+        end))
+
+        local rBtn = Instance.new("TextButton")
+        rBtn.Size = UDim2.new(0.5, -3, 1, 0)
+        rBtn.Position = UDim2.new(0.5, 3, 0, 0)
+        rBtn.BackgroundColor3 = rightDef.color or C_BTN_SEC
+        rBtn.BorderSizePixel = 0
+        rBtn.Font = Enum.Font.GothamBold
+        rBtn.Text = rightDef.text
+        rBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        rBtn.TextSize = 11
+        rBtn.TextTruncate = Enum.TextTruncate.AtEnd
+        rBtn.Parent = row
+        Instance.new("UICorner", rBtn).CornerRadius = UDim.new(0, 8)
+        trackConn(rBtn.MouseButton1Click:Connect(function()
+            if rightDef.callback then rightDef.callback() end
+        end))
+
+        return lBtn, rBtn
     end
 
     local function saveConfig()
@@ -4187,12 +4856,195 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
         end
     end
 
+    local setLargeUIToggleUI = nil
+    local function applyWindowSize(isLarge, notifyUser, skipToggleSync)
+        Config.LargeUI = (isLarge == true)
+        WIN_W, WIN_H, startX, startY = computeWindowMetrics(Config.LargeUI)
+        MainFrame.Size = UDim2.new(0, WIN_W, 0, WIN_H)
+        MainFrame.Position = UDim2.new(0, startX, 0, startY)
+
+        SIDEBAR_W = math.max(92, math.min(130, math.floor(WIN_W * 0.23)))
+        TabContainer.Size = UDim2.new(0, SIDEBAR_W, 1, -90)
+        ContentContainer.Size = UDim2.new(1, -(SIDEBAR_W + 26), 1, -90)
+        ContentContainer.Position = UDim2.new(0, SIDEBAR_W + 16, 0, 82)
+
+        SizeBtn.Text = Config.LargeUI and "⤡ M" or "⤢ L"
+        if (not skipToggleSync) and setLargeUIToggleUI then
+            setLargeUIToggleUI(Config.LargeUI)
+        end
+        saveConfig()
+        if notifyUser then
+            Utils.Notify("UI Size", Config.LargeUI and "Large UI aktif (540x352)." or "Compact UI aktif (448x298).", 2)
+        end
+    end
+
+    trackConn(SizeBtn.MouseButton1Click:Connect(function()
+        applyWindowSize(not (Config.LargeUI ~= false), true, false)
+    end))
+
     -- ==========================================
     -- TAB 1: HOPPER
     -- ==========================================
+    createSectionHeader(tabHopper, "⚡ SERVERBROWSER HOP (ANTI-773)")
+
+    local telemetryCard = Instance.new("Frame")
+    telemetryCard.LayoutOrder = nextOrder(tabHopper)
+    telemetryCard.Size = UDim2.new(1, 0, 0, 46)
+    telemetryCard.BackgroundColor3 = C_CARD_DARK
+    telemetryCard.BorderSizePixel = 0
+    telemetryCard.Parent = tabHopper
+    Instance.new("UICorner", telemetryCard).CornerRadius = UDim.new(0, 8)
+    addStroke(telemetryCard, C_STROKE, 1)
+
+    local statusLine = Instance.new("TextLabel")
+    statusLine.Size = UDim2.new(1, -18, 0, 18)
+    statusLine.Position = UDim2.new(0, 9, 0, 5)
+    statusLine.BackgroundTransparency = 1
+    statusLine.Font = Enum.Font.GothamBold
+    statusLine.Text = "Status: Idle"
+    statusLine.TextColor3 = C_TEXT
+    statusLine.TextSize = 11
+    statusLine.TextTruncate = Enum.TextTruncate.AtEnd
+    statusLine.TextXAlignment = Enum.TextXAlignment.Left
+    statusLine.Parent = telemetryCard
+
+    local metaLine = Instance.new("TextLabel")
+    metaLine.Size = UDim2.new(1, -18, 0, 16)
+    metaLine.Position = UDim2.new(0, 9, 0, 24)
+    metaLine.BackgroundTransparency = 1
+    metaLine.Font = Enum.Font.Gotham
+    metaLine.Text = "Pool: 0 srv | Cocok: 0 | Cache: -"
+    metaLine.TextColor3 = C_TEXT_MUTED
+    metaLine.TextSize = 10
+    metaLine.TextTruncate = Enum.TextTruncate.AtEnd
+    metaLine.TextXAlignment = Enum.TextXAlignment.Left
+    metaLine.Parent = telemetryCard
+
+    local function updateTelemetry(overrideMsg, overrideKind)
+        local kind = overrideKind
+        local msg = overrideMsg
+        local browserCount, eligibleCount, cacheAge, lastMs = 0, 0, -1, 0
+        if Hop and Hop.GetStatus then
+            local st = Hop.GetStatus()
+            browserCount = st.BrowserCount or st.PoolCount or 0
+            eligibleCount = st.EligibleCount or (Hop.GetEligibleCount and Hop.GetEligibleCount(Config)) or 0
+            cacheAge = st.CacheAge or -1
+            lastMs = st.LastMs or 0
+            msg = msg or st.LastStatus or "Idle"
+            kind = kind or st.LastStatusKind or "info"
+        end
+        statusLine.Text = tostring(msg or "Idle")
+        if kind == "ok" then
+            statusLine.TextColor3 = C_GREEN
+        elseif kind == "warn" then
+            statusLine.TextColor3 = C_AMBER
+        elseif kind == "err" then
+            statusLine.TextColor3 = C_RED
+        else
+            statusLine.TextColor3 = C_TEXT
+        end
+        local ageTxt = (cacheAge >= 0) and (tostring(cacheAge) .. "s") or "-"
+        local msTxt = (lastMs > 0) and (tostring(lastMs) .. "ms") or "-"
+        metaLine.Text = string.format("Pool: %d srv | Cocok: %d | Cache: %s | %s", browserCount, eligibleCount, ageTxt, msTxt)
+        refreshInfoBar()
+    end
+
+    if Hop and Hop.SetStatusListener then
+        Hop.SetStatusListener(function(msg, kind)
+            if ScreenGui.Parent then
+                updateTelemetry(msg, kind)
+            end
+        end)
+    end
+
+    local hopBtn, refreshBtn
+    hopBtn, refreshBtn = createButtonRow(tabHopper, {
+        text = "⏩ Hop Next Server",
+        color = C_ACCENT,
+        callback = function()
+            if Hop and Hop.IsHopOnceRunning and Hop.IsHopOnceRunning() then
+                if Hop.StopHopOnce then Hop.StopHopOnce() end
+                return
+            end
+            hopBtn.Text = "⏹ Stop Hop"
+            hopBtn.BackgroundColor3 = Color3.fromRGB(165, 42, 52)
+            task.spawn(function()
+                Hop.HopOnce(game.PlaceId, Config, Utils)
+                if ScreenGui.Parent then
+                    hopBtn.Text = "⏩ Hop Next Server"
+                    hopBtn.BackgroundColor3 = C_ACCENT
+                    updateTelemetry()
+                end
+            end)
+        end,
+    }, {
+        text = "🔄 Refresh Pool",
+        color = Color3.fromRGB(48, 86, 130),
+        callback = function()
+            if not (Hop and Hop.RefreshBrowserPool) then
+                Utils.Notify("Hopper", "Update hop.lua ke v2.6.2 untuk Refresh Pool.", 3)
+                return
+            end
+            refreshBtn.Text = "⏳ Fetching..."
+            task.spawn(function()
+                Hop.RefreshBrowserPool(game.PlaceId, Config, Utils, true)
+                if ScreenGui.Parent then
+                    refreshBtn.Text = "🔄 Refresh Pool"
+                    updateTelemetry()
+                end
+            end)
+        end,
+    })
+
+    createSectionHeader(tabHopper, "🎯 HOP FILTER & MODE")
+
+    local _, setModeSeg = createSegmented(tabHopper, "Hop Mode", {
+        { label = "Random", value = "Random", color = C_ACCENT },
+        { label = "LowPop", value = "LowPop", color = Color3.fromRGB(46, 134, 193) },
+        { label = "LowBounty", value = "LowBounty", color = Color3.fromRGB(142, 68, 173) },
+    }, Config.HopMode or "Random", function(val)
+        Config.HopMode = val
+        saveConfig()
+        updateTelemetry()
+    end)
+
+    local _, setRegionSeg = createSegmented(tabHopper, "Region Filter", {
+        { label = "All", value = "All", color = C_ACCENT },
+        { label = "SG", value = "SG", color = Color3.fromRGB(39, 174, 96) },
+        { label = "Asia", value = "Asia", color = Color3.fromRGB(211, 135, 35) },
+    }, Config.HopRegion or "All", function(val)
+        Config.HopRegion = val
+        saveConfig()
+        updateTelemetry()
+    end)
+
+    local function capToVal(num)
+        local n = tonumber(num) or 10
+        if n <= 3 then return 3
+        elseif n <= 6 then return 6
+        elseif n <= 8 then return 8
+        elseif n <= 10 then return 10
+        else return 11 end
+    end
+
+    local _, setCapSeg = createSegmented(tabHopper, "Player Cap", {
+        { label = "<=3", value = 3, color = Color3.fromRGB(39, 174, 96) },
+        { label = "<=6", value = 6, color = Color3.fromRGB(46, 134, 193) },
+        { label = "<=8", value = 8, color = Color3.fromRGB(142, 68, 173) },
+        { label = "<=10", value = 10, color = Color3.fromRGB(211, 135, 35) },
+        { label = "Any", value = 11, color = C_ACCENT },
+    }, capToVal(Config.MaxServerPlayers), function(val)
+        Config.MaxServerPlayers = val
+        saveConfig()
+        updateTelemetry()
+    end)
+
+    createSectionHeader(tabHopper, "⚙️ AUTOMATION & STORAGE")
+
     local _, setHopToggleUI
-    _, setHopToggleUI = createToggle(tabHopper, "🚀 Auto Hop Between Servers", Config.AutoHop, function(val)
+    _, setHopToggleUI = createToggle(tabHopper, "🚀 Auto Hop Between Servers", "Scan otomatis & pindah via __ServerBrowser", Config.AutoHop, function(val)
         Config.AutoHop = val
+        FloatStatusDot.BackgroundColor3 = val and C_GREEN or C_GRAY
         saveConfig()
         if val then
             Hop.StartAutoHop(game.PlaceId, Config, Utils, function()
@@ -4204,6 +5056,7 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
             end, function()
                 if ScreenGui.Parent then
                     setHopToggleUI(false)
+                    FloatStatusDot.BackgroundColor3 = C_GRAY
                 end
             end)
         else
@@ -4211,95 +5064,116 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
         end
     end)
 
-    local _, setStayToggleUI = createToggle(tabHopper, "🛑 Auto Stay on Rare Find", Config.AutoStayOnFind, function(val)
+    local _, setStayToggleUI = createToggle(tabHopper, "🛑 Auto Stay on Rare Find", "Hentikan AutoHop saat target ditemukan", Config.AutoStayOnFind, function(val)
         Config.AutoStayOnFind = val
         saveConfig()
     end)
 
-    local _, setAutoTpToggleUI = createToggle(tabHopper, "⚡ Auto Teleport to Spawned Fruit", Config.AutoTeleport, function(val)
+    local _, setAutoTpToggleUI = createToggle(tabHopper, "⚡ Auto Teleport to Spawned Fruit", nil, Config.AutoTeleport, function(val)
         Config.AutoTeleport = val
         saveConfig()
     end)
 
-    local _, setFallbackToggleUI = createToggle(tabHopper, "🎲 Fallback Random Hop (Anti-429)", Config.FallbackRandomTeleport ~= false, function(val)
+    local _, setAutoStoreToggleUI = createToggle(tabHopper, "🎒 Auto Store Picked Fruit", "CommF_ StoreFruit (max 2x retry)", Config.AutoStoreFruit ~= false, function(val)
+        Config.AutoStoreFruit = val
+        saveConfig()
+    end)
+
+    local _, setSkipFullToggleUI = createToggle(tabHopper, "🚫 Skip Full Fruit (Never Drop)", "Jangan pernah buang buah jika tas penuh", Config.SkipFullFruit ~= false, function(val)
+        Config.SkipFullFruit = val
+        saveConfig()
+    end)
+
+    local _, setFullActionSeg = createSegmented(tabHopper, "Full Storage Action", {
+        { label = "Skip & Hop", value = "Hop", color = C_GREEN },
+        { label = "Stop Hop", value = "Stop", color = C_RED },
+    }, (Config.FullStorageAction == "Stop") and "Stop" or "Hop", function(val)
+        Config.FullStorageAction = val
+        saveConfig()
+    end)
+
+    createSectionHeader(tabHopper, "🛡️ ADVANCED & DISPLAY")
+
+    local _, setPreferBrowserToggleUI = createToggle(tabHopper, "🔌 Prefer __ServerBrowser", "Sumber utama 0 HTTP & anti-773", Config.PreferServerBrowser ~= false, function(val)
+        Config.PreferServerBrowser = val
+        saveConfig()
+    end)
+
+    _, setLargeUIToggleUI = createToggle(tabHopper, "📐 Large UI Mode", "ON = 540x352 | OFF = Compact 448x298", Config.LargeUI ~= false, function(val)
+        applyWindowSize(val, false, true)
+    end)
+
+    local _, setFallbackToggleUI = createToggle(tabHopper, "🎲 Client TP Fallback (Risk 773)", "Default OFF agar tidak memicu Error 773", Config.FallbackRandomTeleport == true, function(val)
         Config.FallbackRandomTeleport = val
         saveConfig()
     end)
 
-    local _, setDirectRandomToggleUI = createToggle(tabHopper, "⚡ Direct Random Hop (Skip API)", Config.DirectRandomHop == true, function(val)
+    local _, setDirectRandomToggleUI = createToggle(tabHopper, "⚡ Direct Random Hop (Risk 773)", "Lewati __ServerBrowser (matchmaking)", Config.DirectRandomHop == true, function(val)
         Config.DirectRandomHop = val
         saveConfig()
-        if val then
-            Utils.Notify("Hopper", "Direct mode: random matchmaking only (0% 429).", 3)
-        else
-            Utils.Notify("Hopper", "Smart mode: __ServerBrowser + random fallback (0% 429).", 3)
-        end
     end)
 
-    local _, setGamesApiToggleUI = createToggle(tabHopper, "🌐 Games V1 API Fallback (Risk 429)", Config.UseGamesApiFallback == true, function(val)
+    local _, setGamesApiToggleUI = createToggle(tabHopper, "🌐 Games V1 API Fallback (Risk 429)", "Default OFF agar bebas HTTP 429", Config.UseGamesApiFallback == true, function(val)
         Config.UseGamesApiFallback = val
         saveConfig()
-        if val then
-            Utils.Notify("Hopper", "Games V1 API fallback ON (may hit HTTP 429).", 3)
-        else
-            Utils.Notify("Hopper", "Games V1 API OFF (0% HTTP 429).", 3)
-        end
     end)
 
-    createButton(tabHopper, "⏩ Hop to Next Server", C_ACCENT, function()
-        task.spawn(function()
-            Hop.HopOnce(game.PlaceId, Config, Utils)
-        end)
-    end)
-
-    createButton(tabHopper, "📋 Copy Join Code (JobId)", Color3.fromRGB(40, 45, 60), function()
-        if Utils.SetClipboard(Utils.GetJoinScript(game.PlaceId, game.JobId)) then
-            Utils.Notify("Copied!", "Join script copied to clipboard.", 4)
-        else
-            Utils.Notify("Clipboard Error", "Executor does not support clipboard copy.", 4)
-        end
-    end)
-
-    createButton(tabHopper, "📱 Copy Mobile Deep Link", Color3.fromRGB(40, 45, 60), function()
-        if Utils.SetClipboard(Utils.GetMobileJoinLink(game.PlaceId, game.JobId)) then
-            Utils.Notify("Copied!", "Mobile deep link copied.", 4)
-        else
-            Utils.Notify("Clipboard Error", "Executor does not support clipboard copy.", 4)
-        end
-    end)
-
-    createButton(tabHopper, "🧹 Clear Hop Cache", Color3.fromRGB(55, 60, 78), function()
-        if Hop.ClearCache then
-            Hop.ClearCache(Utils)
-        end
-        Utils.Notify("Cache Cleared", "Visited server history reset.", 3)
-    end)
-
-    local function sortButtonText()
-        return (Config.ServerSortOrder == "Desc")
-            and "📊 Server Sort: High-Pop (Desc)"
-            or "📊 Server Sort: Low-Pop (Asc)"
-    end
-
-    local sortBtn
-    sortBtn = createButton(tabHopper, sortButtonText(), Color3.fromRGB(52, 73, 94), function()
-        Config.ServerSortOrder = (Config.ServerSortOrder == "Asc") and "Desc" or "Asc"
-        sortBtn.Text = sortButtonText()
+    local _, setSortSeg = createSegmented(tabHopper, "Games API Sort (Fallback Only)", {
+        { label = "Low-Pop (Asc)", value = "Asc", color = Color3.fromRGB(52, 115, 165) },
+        { label = "High-Pop (Desc)", value = "Desc", color = Color3.fromRGB(130, 82, 165) },
+    }, (Config.ServerSortOrder == "Desc") and "Desc" or "Asc", function(val)
+        Config.ServerSortOrder = val
         saveConfig()
-        Utils.Notify("Hopper", "Sort order: " .. Config.ServerSortOrder, 3)
     end)
+
+    createSectionHeader(tabHopper, "🧰 UTILITIES")
+
+    createButtonRow(tabHopper, {
+        text = "📋 Copy JobId",
+        color = C_BTN_SEC,
+        callback = function()
+            if Utils.SetClipboard(Utils.GetJoinScript(game.PlaceId, game.JobId)) then
+                Utils.Notify("Copied!", "Join script disalin ke clipboard.", 3)
+            else
+                Utils.Notify("Clipboard Error", "Executor tidak mendukung clipboard.", 3)
+            end
+        end,
+    }, {
+        text = "📱 Mobile Link",
+        color = C_BTN_SEC,
+        callback = function()
+            if Utils.SetClipboard(Utils.GetMobileJoinLink(game.PlaceId, game.JobId)) then
+                Utils.Notify("Copied!", "Mobile deep link disalin.", 3)
+            else
+                Utils.Notify("Clipboard Error", "Executor tidak mendukung clipboard.", 3)
+            end
+        end,
+    })
 
     local resetConfigHandler = nil
-    createButton(tabHopper, "💾 Reset Saved Config", Color3.fromRGB(85, 65, 45), function()
-        if resetConfigHandler then
-            resetConfigHandler()
-        end
-    end)
+    createButtonRow(tabHopper, {
+        text = "🧹 Clear Hop Cache",
+        color = Color3.fromRGB(55, 62, 82),
+        callback = function()
+            if Hop.ClearCache then
+                Hop.ClearCache(Utils)
+            end
+            updateTelemetry("Cache & history dibersihkan", "ok")
+            Utils.Notify("Cache Cleared", "Riwayat server dikosongkan.", 3)
+        end,
+    }, {
+        text = "💾 Reset Config",
+        color = Color3.fromRGB(98, 72, 46),
+        callback = function()
+            if resetConfigHandler then
+                resetConfigHandler()
+            end
+        end,
+    })
 
     local uiInstance
-
-    createButton(tabHopper, "⛔ Unload Script", Color3.fromRGB(115, 38, 48), function()
-        Utils.Notify("Delta Blox Fruits", "Unloading script cleanly...", 2)
+    createButton(tabHopper, "⛔ Unload Script", Color3.fromRGB(128, 38, 48), function()
+        Utils.Notify("Delta Blox Fruits", "Menutup script dengan bersih...", 2)
         if type(onUnload) == "function" then
             pcall(onUnload)
         else
@@ -4308,86 +5182,79 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
                 pcall(uiInstance.Destroy)
             end
         end
-    end)
+    end, 36)
 
     -- ==========================================
     -- TAB 2: FILTERS
     -- ==========================================
-    local filterOrder = { "RareOnly", "MythicalOnly", "All" }
-    local filterLabels = {
-        RareOnly = "🍇 Fruit Filter: Rare (Leg & Myth)",
-        MythicalOnly = "🍇 Fruit Filter: Mythical Only",
-        All = "🍇 Fruit Filter: All Fruits",
-    }
-    local filterColors = {
-        RareOnly = Color3.fromRGB(130, 75, 165),
-        MythicalOnly = Color3.fromRGB(205, 115, 35),
-        All = Color3.fromRGB(46, 134, 193),
-    }
+    createSectionHeader(tabFilters, "🍇 FRUIT RARITY FILTER")
 
     local currentMode = resolveFruitFilterMode(Config)
     applyFruitFilterMode(Config, currentMode)
 
-    local filterBtn
-    filterBtn = createButton(tabFilters, filterLabels[currentMode], filterColors[currentMode], function()
-        local nextIdx = 1
-        for i, m in ipairs(filterOrder) do
-            if m == currentMode then
-                nextIdx = (i % #filterOrder) + 1
-                break
-            end
-        end
-        currentMode = filterOrder[nextIdx]
-        applyFruitFilterMode(Config, currentMode)
-        filterBtn.Text = filterLabels[currentMode]
-        filterBtn.BackgroundColor3 = filterColors[currentMode]
+    local _, setFruitSeg = createSegmented(tabFilters, "Filter Buah Aktif", {
+        { label = "Rare (Leg+Myth)", value = "RareOnly", color = Color3.fromRGB(130, 75, 165) },
+        { label = "Mythical Only", value = "MythicalOnly", color = Color3.fromRGB(205, 115, 35) },
+        { label = "All Fruits", value = "All", color = Color3.fromRGB(46, 134, 193) },
+    }, currentMode, function(val)
+        currentMode = val
+        applyFruitFilterMode(Config, val)
         saveConfig()
-        Utils.Notify("Filter", "Fruit filter: " .. currentMode, 3)
+        Utils.Notify("Filter", "Fruit filter: " .. val, 2)
     end)
 
-    local _, setBossToggleUI = createToggle(tabFilters, "👑 Detect Normal Island Bosses", Config.DetectBosses, function(val)
+    createSectionHeader(tabFilters, "👑 BOSS & WORLD EVENTS")
+
+    local _, setBossToggleUI = createToggle(tabFilters, "👑 Normal Island Bosses", nil, Config.DetectBosses, function(val)
         Config.DetectBosses = val
         saveConfig()
     end)
 
-    local _, setRaidToggleUI = createToggle(tabFilters, "🔥 Detect Raid & Special Bosses", Config.DetectRaidBosses, function(val)
+    local _, setRaidToggleUI = createToggle(tabFilters, "🔥 Raid & Special Bosses", nil, Config.DetectRaidBosses, function(val)
         Config.DetectRaidBosses = val
         saveConfig()
     end)
 
-    local _, setEliteToggleUI = createToggle(tabFilters, "⚔️ Detect Elite Pirates (Sea 3)", Config.DetectEliteBosses, function(val)
+    local _, setEliteToggleUI = createToggle(tabFilters, "⚔️ Elite Pirates (Sea 3)", nil, Config.DetectEliteBosses, function(val)
         Config.DetectEliteBosses = val
         saveConfig()
     end)
 
-    local _, setMirageToggleUI = createToggle(tabFilters, "🏝️ Detect Mirage & Kitsune Island", Config.DetectMirageIsland, function(val)
+    local _, setMirageToggleUI = createToggle(tabFilters, "🏝️ Mirage & Kitsune Island", nil, Config.DetectMirageIsland, function(val)
         Config.DetectMirageIsland = val
         saveConfig()
     end)
 
-    local _, setMoonToggleUI = createToggle(tabFilters, "🌕 Detect Full Moon (9709149431)", Config.DetectFullMoon, function(val)
+    local _, setMoonToggleUI = createToggle(tabFilters, "🌕 Full Moon (9709149431)", nil, Config.DetectFullMoon, function(val)
         Config.DetectFullMoon = val
         saveConfig()
     end)
 
-    local _, setDealerToggleUI = createToggle(tabFilters, "🗡️ Detect Sword Dealer (Sea 2)", Config.DetectSwordDealer, function(val)
+    local _, setDealerToggleUI = createToggle(tabFilters, "🗡️ Sword Dealer (Sea 2)", nil, Config.DetectSwordDealer, function(val)
         Config.DetectSwordDealer = val
         saveConfig()
     end)
 
-    local _, setRemoteToggleUI = createToggle(tabFilters, "📡 Read-Only Elite Progress (Sea 3)", Config.UseRemoteCheck, function(val)
+    createSectionHeader(tabFilters, "📡 ALERTS & REMOTE CHECK")
+
+    local _, setRemoteToggleUI = createToggle(tabFilters, "📡 Read-Only Elite Progress", "Cek CommF_ sekali per server (Sea 3)", Config.UseRemoteCheck, function(val)
         Config.UseRemoteCheck = val
         saveConfig()
     end)
 
-    local _, setSoundToggleUI = createToggle(tabFilters, "🔔 Sound Alert on Detection", Config.SoundAlert, function(val)
+    local _, setSoundToggleUI = createToggle(tabFilters, "🔔 Sound Alert on Detection", nil, Config.SoundAlert, function(val)
         Config.SoundAlert = val
+        saveConfig()
+    end)
+
+    local _, setNotifyToggleUI = createToggle(tabFilters, "💬 In-Game Notifications", "Tampilkan popup notifikasi Roblox", Config.NotifyInGame ~= false, function(val)
+        Config.NotifyInGame = val
         saveConfig()
     end)
 
     createButton(tabFilters, "🔍 Inspect Remotes (Read-Only)", Color3.fromRGB(48, 60, 82), function()
         if not (Detector and Detector.InspectRemotes) then
-            Utils.Notify("Remote Inspector", "Inspector module unavailable.", 3)
+            Utils.Notify("Remote Inspector", "Modul inspector tidak tersedia.", 3)
             return
         end
         local info, report = Detector.InspectRemotes(Utils)
@@ -4405,35 +5272,39 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
         else
             Utils.Notify("Remote Inspector", tostring(info or "Failed"), 3)
         end
-    end)
+    end, 36)
 
     -- ==========================================
     -- TAB 3: WEBHOOK
     -- ==========================================
+    createSectionHeader(tabWebhook, "🔗 DISCORD WEBHOOK")
+
     local webhookBoxContainer = Instance.new("Frame")
-    webhookBoxContainer.Size = UDim2.new(1, 0, 0, 42)
+    webhookBoxContainer.LayoutOrder = nextOrder(tabWebhook)
+    webhookBoxContainer.Size = UDim2.new(1, 0, 0, 46)
     webhookBoxContainer.BackgroundColor3 = C_CARD
     webhookBoxContainer.BorderSizePixel = 0
     webhookBoxContainer.ClipsDescendants = true
     webhookBoxContainer.Parent = tabWebhook
-    Instance.new("UICorner", webhookBoxContainer).CornerRadius = UDim.new(0, 6)
+    Instance.new("UICorner", webhookBoxContainer).CornerRadius = UDim.new(0, 8)
+    addStroke(webhookBoxContainer, C_STROKE, 1)
 
     local webhookBox = Instance.new("TextBox")
-    webhookBox.Size = UDim2.new(1, -16, 1, -10)
-    webhookBox.Position = UDim2.new(0, 8, 0, 5)
+    webhookBox.Size = UDim2.new(1, -20, 1, -10)
+    webhookBox.Position = UDim2.new(0, 10, 0, 5)
     webhookBox.BackgroundTransparency = 1
     webhookBox.Font = Enum.Font.Gotham
     webhookBox.PlaceholderText = "Paste Discord Webhook URL..."
     webhookBox.PlaceholderColor3 = C_TEXT_MUTED
     webhookBox.Text = Config.WebhookURL or ""
     webhookBox.TextColor3 = C_TEXT
-    webhookBox.TextSize = 11
+    webhookBox.TextSize = 12
     webhookBox.TextXAlignment = Enum.TextXAlignment.Left
     webhookBox.ClearTextOnFocus = false
     webhookBox.Parent = webhookBoxContainer
 
     local _, setWebhookToggleUI
-    _, setWebhookToggleUI = createToggle(tabWebhook, "📡 Enable Discord Notifications", Config.WebhookEnabled, function(val)
+    _, setWebhookToggleUI = createToggle(tabWebhook, "📡 Enable Discord Notifications", "Kirim embed otomatis saat rare ditemukan", Config.WebhookEnabled, function(val)
         Config.WebhookEnabled = val
         saveConfig()
     end)
@@ -4449,40 +5320,42 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
         saveConfig()
     end))
 
-    createButton(tabWebhook, "🧪 Send Test Webhook", Color3.fromRGB(46, 117, 89), function()
+    createButton(tabWebhook, "🧪 Send Test Webhook", Color3.fromRGB(46, 128, 92), function()
         local cleaned = Utils.Trim and Utils.Trim(webhookBox.Text) or tostring(webhookBox.Text or "")
         webhookBox.Text = cleaned
         Config.WebhookURL = cleaned
         saveConfig()
         if cleaned == "" or (Notifier.IsValidWebhookURL and not Notifier.IsValidWebhookURL(cleaned, Utils)) then
-            Utils.Notify("Error", "Enter a valid Discord Webhook URL first!", 4)
+            Utils.Notify("Error", "Masukkan URL Discord Webhook yang valid dulu!", 4)
             return
         end
-        Utils.Notify("Sending...", "Sending test embed to Discord...", 3)
+        Utils.Notify("Sending...", "Mengirim test embed ke Discord...", 3)
         task.spawn(function()
             local ok, err = Notifier.TestWebhook(cleaned, Utils)
             if not ScreenGui.Parent then return end
             if ok then
-                Utils.Notify("Success! 🎉", "Test webhook sent!", 5)
+                Utils.Notify("Success! 🎉", "Test webhook terkirim!", 5)
             else
                 Utils.Notify("Failed", tostring(err), 5)
             end
         end)
-    end)
+    end, 38)
 
     local helpCard = Instance.new("Frame")
+    helpCard.LayoutOrder = nextOrder(tabWebhook)
     helpCard.Size = UDim2.new(1, 0, 0, 0)
     helpCard.AutomaticSize = Enum.AutomaticSize.Y
-    helpCard.BackgroundColor3 = Color3.fromRGB(22, 23, 30)
+    helpCard.BackgroundColor3 = C_CARD_DARK
     helpCard.BorderSizePixel = 0
     helpCard.Parent = tabWebhook
-    Instance.new("UICorner", helpCard).CornerRadius = UDim.new(0, 6)
+    Instance.new("UICorner", helpCard).CornerRadius = UDim.new(0, 8)
+    addStroke(helpCard, C_STROKE, 1)
 
     local helpPad = Instance.new("UIPadding")
-    helpPad.PaddingTop = UDim.new(0, 8)
-    helpPad.PaddingBottom = UDim.new(0, 8)
-    helpPad.PaddingLeft = UDim.new(0, 8)
-    helpPad.PaddingRight = UDim.new(0, 8)
+    helpPad.PaddingTop = UDim.new(0, 10)
+    helpPad.PaddingBottom = UDim.new(0, 10)
+    helpPad.PaddingLeft = UDim.new(0, 10)
+    helpPad.PaddingRight = UDim.new(0, 10)
     helpPad.Parent = helpCard
 
     local helpLabel = Instance.new("TextLabel")
@@ -4490,9 +5363,9 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
     helpLabel.AutomaticSize = Enum.AutomaticSize.Y
     helpLabel.BackgroundTransparency = 1
     helpLabel.Font = Enum.Font.Gotham
-    helpLabel.Text = "💡 Discord Webhook Setup:\n1. Edit Channel -> Integrations -> Webhooks -> New Webhook.\n2. Copy Webhook URL, paste above, then tap Test."
+    helpLabel.Text = "💡 Setup Discord Webhook:\n1. Edit Channel -> Integrations -> Webhooks -> New Webhook.\n2. Salin URL, tempel di kotak atas, lalu tap Send Test Webhook."
     helpLabel.TextColor3 = C_TEXT_MUTED
-    helpLabel.TextSize = 10
+    helpLabel.TextSize = 11
     helpLabel.TextWrapped = true
     helpLabel.TextXAlignment = Enum.TextXAlignment.Left
     helpLabel.TextYAlignment = Enum.TextYAlignment.Top
@@ -4505,12 +5378,21 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
         if not Config.AutoHop then
             Hop.StopAutoHop()
         end
+        FloatStatusDot.BackgroundColor3 = Config.AutoHop and C_GREEN or C_GRAY
         setHopToggleUI(Config.AutoHop)
         setStayToggleUI(Config.AutoStayOnFind)
         setAutoTpToggleUI(Config.AutoTeleport)
-        setFallbackToggleUI(Config.FallbackRandomTeleport ~= false)
+        setAutoStoreToggleUI(Config.AutoStoreFruit ~= false)
+        setSkipFullToggleUI(Config.SkipFullFruit ~= false)
+        setFullActionSeg((Config.FullStorageAction == "Stop") and "Stop" or "Hop")
+        setPreferBrowserToggleUI(Config.PreferServerBrowser ~= false)
+        setFallbackToggleUI(Config.FallbackRandomTeleport == true)
         setDirectRandomToggleUI(Config.DirectRandomHop == true)
         setGamesApiToggleUI(Config.UseGamesApiFallback == true)
+        setSortSeg((Config.ServerSortOrder == "Desc") and "Desc" or "Asc")
+        setModeSeg(Config.HopMode or "Random")
+        setRegionSeg(Config.HopRegion or "All")
+        setCapSeg(capToVal(Config.MaxServerPlayers))
         setBossToggleUI(Config.DetectBosses)
         setRaidToggleUI(Config.DetectRaidBosses)
         setEliteToggleUI(Config.DetectEliteBosses)
@@ -4519,18 +5401,19 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
         setDealerToggleUI(Config.DetectSwordDealer)
         setRemoteToggleUI(Config.UseRemoteCheck)
         setSoundToggleUI(Config.SoundAlert)
+        setNotifyToggleUI(Config.NotifyInGame ~= false)
         setWebhookToggleUI(Config.WebhookEnabled)
         webhookBox.Text = Config.WebhookURL or ""
         currentMode = resolveFruitFilterMode(Config)
         applyFruitFilterMode(Config, currentMode)
-        filterBtn.Text = filterLabels[currentMode]
-        filterBtn.BackgroundColor3 = filterColors[currentMode]
-        sortBtn.Text = sortButtonText()
-        Utils.Notify("Config Reset", "Defaults restored & DeltaBloxFruits/ config cleared.", 4)
+        setFruitSeg(currentMode)
+        applyWindowSize(Config.LargeUI ~= false, false, false)
+        updateTelemetry("Config di-reset ke default v2.6.2", "ok")
+        Utils.Notify("Config Reset", "Pengaturan default dikembalikan.", 3)
     end
 
     -- ==========================================
-    -- TAB 4: LIVE SCAN (non-blocking + debounce)
+    -- TAB 4: LIVE SCAN
     -- ==========================================
     local isScanning = false
     local scanNowBtn
@@ -4538,7 +5421,7 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
         if isScanning then return end
         isScanning = true
         scanNowBtn.Text = "⏳ Scanning..."
-        Utils.Notify("Scanning...", "Scanning current server...", 2)
+        Utils.Notify("Scanning...", "Memindai server saat ini...", 2)
         Notifier.ResetCooldowns()
 
         task.spawn(function()
@@ -4556,15 +5439,14 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
                 Utils.Notify("Scan Error", tostring(res), 4)
             end
         end)
-    end)
-    scanNowBtn.LayoutOrder = 1
+    end, 38)
 
     local resultsContainer = Instance.new("Frame")
     resultsContainer.Name = "ResultsContainer"
+    resultsContainer.LayoutOrder = nextOrder(tabLive)
     resultsContainer.Size = UDim2.new(1, 0, 0, 0)
     resultsContainer.AutomaticSize = Enum.AutomaticSize.Y
     resultsContainer.BackgroundTransparency = 1
-    resultsContainer.LayoutOrder = 2
     resultsContainer.Parent = tabLive
 
     local resLayout = Instance.new("UIListLayout")
@@ -4572,6 +5454,7 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
     resLayout.Padding = UDim.new(0, 6)
     resLayout.Parent = resultsContainer
 
+    updateTelemetry()
     switchTab("Hopper")
 
     local dragControllers = { floatDrag, mainDrag }
@@ -4581,13 +5464,19 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
         MainFrame = MainFrame,
         ResultsContainer = resultsContainer,
         TabLive = tabLive,
-        SetHopToggleUI = setHopToggleUI,
+        SetHopToggleUI = function(v)
+            setHopToggleUI(v)
+            FloatStatusDot.BackgroundColor3 = v and C_GREEN or C_GRAY
+        end,
         SetWebhookToggleUI = setWebhookToggleUI,
         ParentContainer = parent,
         DragControllers = dragControllers,
     }
 
     function uiInstance.Destroy()
+        if Hop and Hop.SetStatusListener then
+            pcall(Hop.SetStatusListener, nil)
+        end
         clearResultConnections()
         for _, conn in ipairs(connections) do
             pcall(function() conn:Disconnect() end)
@@ -4615,9 +5504,10 @@ function UI.RenderLiveResults(tabLive, scanResult, Config, Constants, Utils)
         if child:IsA("Frame") then child:Destroy() end
     end
 
-    local C_CARD = Color3.fromRGB(26, 28, 38)
-    local C_TEXT = Color3.fromRGB(240, 240, 245)
-    local C_TEXT_MUTED = Color3.fromRGB(150, 155, 170)
+    local C_CARD = Color3.fromRGB(26, 29, 40)
+    local C_STROKE = Color3.fromRGB(43, 47, 64)
+    local C_TEXT = Color3.fromRGB(242, 244, 248)
+    local C_TEXT_MUTED = Color3.fromRGB(150, 157, 174)
     local C_ACCENT = Color3.fromRGB(255, 51, 85)
     local itemCount = 0
 
@@ -4625,61 +5515,62 @@ function UI.RenderLiveResults(tabLive, scanResult, Config, Constants, Utils)
         local canTP = (targetInstance ~= nil) or (typeof(fallbackPos) == "Vector3")
         itemCount = itemCount + 1
         local itemFrame = Instance.new("Frame")
-        itemFrame.Size = UDim2.new(1, 0, 0, 50)
+        itemFrame.Size = UDim2.new(1, 0, 0, 58)
         itemFrame.BackgroundColor3 = C_CARD
         itemFrame.BorderSizePixel = 0
         itemFrame.LayoutOrder = itemCount
         itemFrame.ClipsDescendants = true
         itemFrame.Parent = container
-        Instance.new("UICorner", itemFrame).CornerRadius = UDim.new(0, 6)
+        Instance.new("UICorner", itemFrame).CornerRadius = UDim.new(0, 8)
+        addStroke(itemFrame, C_STROKE, 1)
 
         local title = Instance.new("TextLabel")
-        title.Size = UDim2.new(1, canTP and -110 or -16, 0, 22)
-        title.Position = UDim2.new(0, 8, 0, 4)
+        title.Size = UDim2.new(1, canTP and -118 or -20, 0, 22)
+        title.Position = UDim2.new(0, 10, 0, 7)
         title.BackgroundTransparency = 1
         title.Font = Enum.Font.GothamBold
         title.Text = titleText
         title.TextColor3 = C_TEXT
-        title.TextSize = 11
+        title.TextSize = 12
         title.TextTruncate = Enum.TextTruncate.AtEnd
         title.TextXAlignment = Enum.TextXAlignment.Left
         title.Parent = itemFrame
 
         local desc = Instance.new("TextLabel")
-        desc.Size = UDim2.new(1, canTP and -110 or -16, 0, 18)
-        desc.Position = UDim2.new(0, 8, 0, 26)
+        desc.Size = UDim2.new(1, canTP and -118 or -20, 0, 18)
+        desc.Position = UDim2.new(0, 10, 0, 31)
         desc.BackgroundTransparency = 1
         desc.Font = Enum.Font.Gotham
         desc.Text = descText
         desc.TextColor3 = C_TEXT_MUTED
-        desc.TextSize = 10
+        desc.TextSize = 11
         desc.TextTruncate = Enum.TextTruncate.AtEnd
         desc.TextXAlignment = Enum.TextXAlignment.Left
         desc.Parent = itemFrame
 
         if canTP then
             local tpBtn = Instance.new("TextButton")
-            tpBtn.Size = UDim2.new(0, 94, 0, 32)
-            tpBtn.Position = UDim2.new(1, -100, 0.5, -16)
+            tpBtn.Size = UDim2.new(0, 100, 0, 36)
+            tpBtn.Position = UDim2.new(1, -108, 0.5, -18)
             tpBtn.BackgroundColor3 = btnColor
             tpBtn.BorderSizePixel = 0
-            tpBtn.Font = Enum.Font.GothamMedium
+            tpBtn.Font = Enum.Font.GothamBold
             tpBtn.Text = btnText
             tpBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-            tpBtn.TextSize = 10
+            tpBtn.TextSize = 11
             tpBtn.TextTruncate = Enum.TextTruncate.AtEnd
             tpBtn.Parent = itemFrame
-            Instance.new("UICorner", tpBtn).CornerRadius = UDim.new(0, 6)
+            Instance.new("UICorner", tpBtn).CornerRadius = UDim.new(0, 7)
 
             resultConnections[#resultConnections + 1] = tpBtn.MouseButton1Click:Connect(function()
                 local livePos, reason = resolveLiveTargetPosition(targetInstance, fallbackPos, Utils, checkAlive)
                 if not livePos then
                     if reason == "dead" then
-                        Utils.Notify("Target Gone", "Boss has been defeated.", 3)
+                        Utils.Notify("Target Gone", "Boss sudah dikalahkan.", 3)
                     elseif reason == "gone" then
-                        Utils.Notify("Target Gone", "Target despawned or was picked up.", 3)
+                        Utils.Notify("Target Gone", "Target sudah despawn atau diambil.", 3)
                     else
-                        Utils.Notify("Teleport Error", "Target position unavailable.", 3)
+                        Utils.Notify("Teleport Error", "Posisi target tidak tersedia.", 3)
                     end
                     return
                 end
@@ -4698,16 +5589,17 @@ function UI.RenderLiveResults(tabLive, scanResult, Config, Constants, Utils)
     local function addInfoCard(text, bgColor, textColor)
         itemCount = itemCount + 1
         local itemFrame = Instance.new("Frame")
-        itemFrame.Size = UDim2.new(1, 0, 0, 40)
+        itemFrame.Size = UDim2.new(1, 0, 0, 44)
         itemFrame.BackgroundColor3 = bgColor
         itemFrame.BorderSizePixel = 0
         itemFrame.LayoutOrder = itemCount
         itemFrame.Parent = container
-        Instance.new("UICorner", itemFrame).CornerRadius = UDim.new(0, 6)
+        Instance.new("UICorner", itemFrame).CornerRadius = UDim.new(0, 8)
+        addStroke(itemFrame, C_STROKE, 1)
 
         local title = Instance.new("TextLabel")
-        title.Size = UDim2.new(1, -16, 1, 0)
-        title.Position = UDim2.new(0, 8, 0, 0)
+        title.Size = UDim2.new(1, -20, 1, 0)
+        title.Position = UDim2.new(0, 10, 0, 0)
         title.BackgroundTransparency = 1
         title.Font = Enum.Font.GothamBold
         title.Text = text
@@ -4750,7 +5642,7 @@ function UI.RenderLiveResults(tabLive, scanResult, Config, Constants, Utils)
                 "TP Island 🏝️", tpColor, scanResult.Mirage.Instance, scanResult.Mirage.Position, 35, "Teleported to " .. name .. "!", false
             )
         else
-            addInfoCard("🏝️ " .. name .. " is active in this server!", Color3.fromRGB(20, 45, 50), Color3.fromRGB(0, 255, 240))
+            addInfoCard("🏝️ " .. name .. " aktif di server ini!", Color3.fromRGB(20, 45, 50), Color3.fromRGB(0, 255, 240))
         end
     end
 
@@ -4773,7 +5665,7 @@ function UI.RenderLiveResults(tabLive, scanResult, Config, Constants, Utils)
     end
 
     if itemCount == 0 then
-        addInfoCard("No matching targets in this server.", C_CARD, C_TEXT_MUTED)
+        addInfoCard("Tidak ada target cocok di server ini.", C_CARD, C_TEXT_MUTED)
     end
 end
 
@@ -4946,8 +5838,6 @@ function UI.HandleScanResults(scanResult, Config, Constants, Utils, Notifier)
         or (scanResult.FullMoon and scanResult.FullMoon.IsFullMoon == true)
         or (scanResult.SwordDealer and scanResult.SwordDealer.Found == true)
 
-    -- Jika semua buah di server sudah berhasil di-store atau di-skip karena storage full (dan tidak ada target lain),
-    -- turunkan HasTarget agar StartAutoHop langsung hop pakai EmptyServerHopDelay (0.1s) tanpa nyangkut di AutoStayOnFind.
     if Config.AutoTeleport and #fruits > 0 and not hasOtherTargets and allHandled and (storedCount > 0 or (skipFull and skippedCount > 0)) then
         scanResult.HasTarget = false
         if storedCount == 0 and skippedCount > 0 then
@@ -4978,7 +5868,7 @@ return UI
 end)()
 
 -----------------------------------------------------------------------
--- SECTION 8: STARTUP & INITIALIZATION (AUTO-BUNDLED v2.6.1)
+-- SECTION 8: STARTUP & INITIALIZATION (AUTO-BUNDLED v2.6.2)
 -----------------------------------------------------------------------
 if Utils.SnapshotConfig and Utils.SetDefaultConfig then
     Utils.SetDefaultConfig(Utils.SnapshotConfig(Config))
@@ -5035,11 +5925,11 @@ if uiInstance then
     end
 
     if WAS_RESTART then
-        Utils.Notify("Restarted ✅", "Previous instance removed, v2.6.1 running.", 4)
+        Utils.Notify("Restarted ✅", "Previous instance removed, v2.6.2 running.", 4)
     else
-        Utils.Notify("Delta Blox Fruits", "Standalone bundle loaded (v2.6.1)!", 3)
+        Utils.Notify("Delta Blox Fruits", "Standalone bundle loaded (v2.6.2)!", 3)
     end
-    print("[DeltaBlox] Standalone bundle v2.6.1 ready. Storage: " .. tostring(Utils.GetDataFolder and Utils.GetDataFolder() or "DeltaBloxFruits"))
+    print("[DeltaBlox] Standalone bundle v2.6.2 ready. Storage: " .. tostring(Utils.GetDataFolder and Utils.GetDataFolder() or "DeltaBloxFruits"))
 else
     warn("[DeltaBlox] UI failed to initialize.")
 end
