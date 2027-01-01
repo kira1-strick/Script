@@ -1,5 +1,5 @@
 --[[
-    Blox Fruits Server Hopper Module (v2.6 Hybrid Fast-Hop Patch)
+    Blox Fruits Server Hopper Module (v2.6.2 Verified __ServerBrowser + Anti-773)
     - Fixes stuck HTTP 429 loops on Delta Mobile / shared Wi-Fi / ISP CGNAT IPs:
       1. Persistent DeltaBlox_HopCache.json v2 (saves visited, Error 773 restricted
          blacklist, remaining serverPool, and active HTTP 429 cooldown across hops).
@@ -11,7 +11,7 @@
          returns HTTP 429, network error, or empty pool (zero HTTP calls).
       5. Optional DirectRandomHop mode to skip games.roblox.com API completely.
     - Error 773 fix preserved: TeleportInitFailed classification, 10m restrictedJobIds
-      blacklist persisted across hops, isTeleporting lock (12s), single-owner AutoHop loop.
+      blacklist persisted across hops, isTeleporting lock (6s), single-owner AutoHop loop.
     - Note: queue_on_teleport intentionally omitted (handled via Delta Auto Execute).
 ]]
 
@@ -32,7 +32,7 @@ local historyLoaded = false
 local historyFileName = "DeltaBlox_HopCache.json"
 local MAX_CACHE_ENTRIES = 500
 local MAX_PERSISTED_POOL = 60
-local TELEPORT_LOCK_SECONDS = 12
+local TELEPORT_LOCK_SECONDS = 6
 local NOTIFY_MIN_INTERVAL = 6
 
 local serverPool = {}
@@ -50,6 +50,65 @@ local consecutive429 = 0
 local lastNotifyAt = {}
 local browserPageCursor = math.random(1, 90)
 local browserDisabledUntil = 0
+
+local unpackFn = table.unpack or unpack
+local browserRef = nil
+local browserList = {}       -- { { id = "...", c = 4, b = 123456, r = "Singapore" }, ... }
+local browserFetchedAt = 0   -- os.time()
+local browserPlaceId = ""
+local lastListCallAt = 0     -- os.clock()
+local lastBrowserTpAt = 0    -- os.clock()
+local lastFetchMs = 0
+local lastStatusText = "Idle"
+local lastStatusKind = "info"
+local statusListener = nil
+local isHopOnceRunning = false
+local stopHopReq = false
+local lastTpFailedFlag = false
+local MAX_PERSISTED_BROWSER = 150
+
+local ASIA_KEYS = {
+    "singapore", "hong kong", "japan", "tokyo", "osaka",
+    "india", "mumbai", "korea", "seoul", "taiwan",
+    "indonesia", "jakarta", "malaysia", "philippines",
+    "thailand", "vietnam",
+}
+
+local function setStatus(msg, kind)
+    lastStatusText = tostring(msg or "")
+    lastStatusKind = tostring(kind or "info")
+    if statusListener then
+        pcall(statusListener, lastStatusText, lastStatusKind)
+    end
+end
+
+function Hop.SetStatusListener(fn)
+    statusListener = (type(fn) == "function") and fn or nil
+end
+
+function Hop.IsHopOnceRunning()
+    return isHopOnceRunning
+end
+
+function Hop.StopHopOnce()
+    stopHopReq = true
+    setStatus("Stopping hop...", "warn")
+end
+
+local function matchRegion(regionStr, filterMode)
+    if not filterMode or filterMode == "All" then return true end
+    local r = string.lower(tostring(regionStr or ""))
+    if r == "" then return false end
+    if filterMode == "SG" then
+        return r:find("singapore", 1, true) ~= nil or r == "sg"
+    elseif filterMode == "Asia" then
+        for _, key in ipairs(ASIA_KEYS) do
+            if r:find(key, 1, true) then return true end
+        end
+        return false
+    end
+    return true
+end
 
 local lastPlaceId = nil
 local lastConfig = nil
@@ -103,8 +162,8 @@ local function getPoolTTL(Config)
 end
 
 local function canUseRandomFallback(Config)
-    if not Config then return true end
-    return (Config.FallbackRandomTeleport ~= false) or (Config.DirectRandomHop == true)
+    if not Config then return false end
+    return (Config.FallbackRandomTeleport == true) or (Config.DirectRandomHop == true)
 end
 
 local function clearPool(resetCursor)
@@ -257,6 +316,40 @@ local function loadHistory(Utils, Config)
         end
     end
 
+    -- Also restore persisted __ServerBrowser list if fresh for current placeId
+    if type(readfile) == "function" and type(isfile) == "function" then
+        local path = getHistoryPath(Utils, true)
+        local okExists, exists = pcall(isfile, path)
+        if okExists and exists then
+            pcall(function()
+                local data = Utils.JsonDecode(readfile(path))
+                if type(data) ~= "table" then return end
+                local bTTL = (Config and tonumber(Config.BrowserCacheTTLSeconds)) or 120
+                local bAt = tonumber(data.browserFetchedAt) or 0
+                if tostring(data.browserPlaceId or "") == tostring(lastPlaceId or game.PlaceId)
+                    and type(data.browserList) == "table"
+                    and bAt > 0 and (now - bAt) >= 0 and (now - bAt) <= bTTL then
+                    local restored = {}
+                    for _, entry in ipairs(data.browserList) do
+                        if type(entry) == "table" and type(entry.id) == "string" and entry.id ~= "" then
+                            restored[#restored + 1] = {
+                                id = entry.id,
+                                c = tonumber(entry.c) or 99,
+                                b = tonumber(entry.b) or 0,
+                                r = tostring(entry.r or ""),
+                            }
+                        end
+                    end
+                    if #restored > 0 then
+                        browserList = restored
+                        browserFetchedAt = bAt
+                        browserPlaceId = tostring(lastPlaceId or game.PlaceId)
+                    end
+                end
+            end)
+        end
+    end
+
     pruneVisited(ttl)
     pruneRestricted(restrictedTTL)
     if game.JobId and game.JobId ~= "" then
@@ -274,6 +367,19 @@ end
 local function saveHistory(Utils)
     if type(writefile) == "function" and Utils then
         local path = getHistoryPath(Utils, false)
+        local bSnap = {}
+        local bLimit = math.min(#browserList, MAX_PERSISTED_BROWSER)
+        for i = 1, bLimit do
+            local entry = browserList[i]
+            if entry and type(entry.id) == "string" and entry.id ~= "" then
+                bSnap[#bSnap + 1] = {
+                    id = entry.id,
+                    c = tonumber(entry.c) or 0,
+                    b = tonumber(entry.b) or 0,
+                    r = tostring(entry.r or ""),
+                }
+            end
+        end
         local payload = {
             version = 2,
             visited = visitedServers,
@@ -282,6 +388,9 @@ local function saveHistory(Utils)
             poolMeta = serverPoolMeta,
             poolSavedAt = serverPoolSavedEpoch,
             rateLimitUntilEpoch = rateLimitUntilEpoch,
+            browserList = bSnap,
+            browserFetchedAt = browserFetchedAt,
+            browserPlaceId = browserPlaceId,
         }
         local ok = pcall(function()
             writefile(path, Utils.JsonEncode(payload))
@@ -397,31 +506,92 @@ function Hop.GetPoolCount()
     return #serverPool
 end
 
+local function getEligibleBrowserServers(Config)
+    local maxCapCfg = math.max(1, math.min(11, math.floor(tonumber(Config and Config.MaxServerPlayers) or 10)))
+    local regionFilter = (Config and Config.HopRegion) or "All"
+    local eligible = {}
+    local curJob = tostring(game.JobId or "")
+    for _, entry in ipairs(browserList) do
+        local id = entry.id
+        local cnt = tonumber(entry.c) or 0
+        if id ~= "" and id ~= curJob
+            and not visitedServers[id]
+            and not restrictedJobIds[id]
+            and cnt >= 1 and cnt <= maxCapCfg and cnt < 12
+            and matchRegion(entry.r, regionFilter) then
+            eligible[#eligible + 1] = entry
+        end
+    end
+    return eligible
+end
+
+local function pickBrowserCandidate(list, Config)
+    if #list == 0 then return nil end
+    local mode = (Config and Config.HopMode) or "Random"
+    if mode == "LowPop" then
+        table.sort(list, function(a, b)
+            if a.c ~= b.c then return a.c < b.c end
+            return (a.b or 0) < (b.b or 0)
+        end)
+        return list[1]
+    elseif mode == "LowBounty" then
+        table.sort(list, function(a, b)
+            if (a.b or 0) ~= (b.b or 0) then return (a.b or 0) < (b.b or 0) end
+            return a.c < b.c
+        end)
+        return list[1]
+    end
+    return list[math.random(1, #list)]
+end
+
+function Hop.GetEligibleCount(Config)
+    pruneVisited(getCacheTTL(Config))
+    pruneRestricted(getRestrictedTTL(Config))
+    return #getEligibleBrowserServers(Config or lastConfig)
+end
+
 function Hop.GetStatus()
     local restrictedCount = 0
     for _ in pairs(restrictedJobIds) do restrictedCount = restrictedCount + 1 end
     local visitedCount = 0
     for _ in pairs(visitedServers) do visitedCount = visitedCount + 1 end
+    local eligibleCount = #getEligibleBrowserServers(lastConfig)
+    local cacheAge = (browserFetchedAt > 0) and math.max(0, os.time() - browserFetchedAt) or -1
     return {
         IsHopping = isHoppingActive,
+        IsHopOnceRunning = isHopOnceRunning,
         IsTeleporting = isTeleportLocked(),
         PoolCount = #serverPool,
+        BrowserCount = #browserList,
+        EligibleCount = eligibleCount,
+        CacheAge = cacheAge,
+        LastMs = lastFetchMs,
+        LastTarget = lastAttemptedJobId,
+        LastStatus = lastStatusText,
+        LastStatusKind = lastStatusKind,
         RestrictedCount = restrictedCount,
         VisitedCount = visitedCount,
         RateLimitLeft = math.max(0, math.ceil(rateLimitUntil - os.clock())),
+        CooldownLeft = math.max(0, math.ceil(nextHopAllowedAt - os.clock())),
         HistoryPath = getHistoryPath(lastUtils, false),
     }
 end
 
 function Hop.ClearCache(Utils)
+    stopHopReq = true
     table.clear(visitedServers)
     table.clear(restrictedJobIds)
+    table.clear(browserList)
+    browserFetchedAt = 0
+    browserPlaceId = ""
+    lastListCallAt = 0
     clearPool(true)
     rateLimitUntil = 0
     rateLimitUntilEpoch = 0
     nextHopAllowedAt = 0
     consecutive429 = 0
     browserDisabledUntil = 0
+    setStatus("Cache cleared", "info")
     if game.JobId and game.JobId ~= "" then
         visitedServers[game.JobId] = os.time()
     end
@@ -489,108 +659,241 @@ local function fetchServerList(placeId, Config, Utils, cursor)
 end
 
 local function getServerBrowserRemote()
+    if browserRef and browserRef.Parent then
+        return browserRef
+    end
     local remote = ReplicatedStorage:FindFirstChild("__ServerBrowser")
     if remote and remote:IsA("RemoteFunction") then
+        browserRef = remote
         return remote
     end
     if remote then
         local ok, isFn = pcall(function() return type(remote.InvokeServer) == "function" end)
-        if ok and isFn then return remote end
+        if ok and isFn then
+            browserRef = remote
+            return remote
+        end
+    end
+    for _, inst in ipairs(ReplicatedStorage:GetDescendants()) do
+        if inst:IsA("RemoteFunction") and string.find(string.lower(inst.Name), "serverbrowser", 1, true) then
+            browserRef = inst
+            return inst
+        end
     end
     return nil
 end
 
-local function fetchFromServerBrowser(placeId, Config, Utils, currentMeta)
-    if os.clock() < browserDisabledUntil then
-        return nil, "Browser cooldown"
+local function invokeWithTimeout(remote, timeoutSec, ...)
+    local n = select("#", ...)
+    local args = { ... }
+    local done = false
+    local okCall, resCall = false, nil
+    task.spawn(function()
+        okCall, resCall = pcall(function()
+            return remote:InvokeServer(unpackFn(args, 1, n))
+        end)
+        done = true
+    end)
+    local deadline = os.clock() + math.max(1, tonumber(timeoutSec) or 5.5)
+    while not done and os.clock() < deadline do
+        if stopHopReq then return false, "stopped" end
+        task.wait(0.05)
+    end
+    if not done then
+        return false, "timeout"
+    end
+    return okCall, resCall
+end
+
+local function fetchBrowserListInternal(Config, Utils, forceRefresh)
+    local ttl = (Config and tonumber(Config.BrowserCacheTTLSeconds)) or 120
+    local listCd = (Config and tonumber(Config.BrowserListCooldownSeconds)) or 5
+    local age = os.time() - browserFetchedAt
+    if (not forceRefresh) and #browserList > 0 and age >= 0 and age <= ttl
+        and browserPlaceId == tostring(lastPlaceId or game.PlaceId) then
+        return true, #browserList
     end
 
     local browser = getServerBrowserRemote()
     if not browser then
-        local cd = (Config and tonumber(Config.BrowserCooldownSeconds)) or 180
-        browserDisabledUntil = os.clock() + cd
-        return nil, "__ServerBrowser unavailable"
+        browserDisabledUntil = os.clock() + 15
+        setStatus("__ServerBrowser tidak ditemukan", "err")
+        return false, "__ServerBrowser unavailable"
     end
 
-    local reqMax = (Config and tonumber(Config.MaxServerPlayers)) or 11
-    local reqMin = (Config and tonumber(Config.MinServerPlayers)) or 2
-    local maxPages = math.max(1, math.min(20, math.floor((Config and tonumber(Config.BrowserMaxPagesPerFetch)) or 6)))
-    local totalPages = math.max(10, math.min(200, math.floor((Config and tonumber(Config.BrowserTotalPages)) or 100)))
+    local waitSteps = { 0, listCd, listCd + 1, listCd + 3 }
+    for idx, stepWait in ipairs(waitSteps) do
+        if stopHopReq then return false, "stopped" end
+        local needWait = math.max(stepWait, (lastListCallAt > 0) and ((lastListCallAt + listCd) - os.clock()) or 0)
+        if needWait > 0.05 then
+            setStatus(string.format("Cooldown list %.1fs [%d/%d]...", needWait, idx, #waitSteps), "warn")
+            local endAt = os.clock() + needWait
+            while (not stopHopReq) and os.clock() < endAt do
+                task.wait(0.15)
+            end
+            if stopHopReq then return false, "stopped" end
+        end
 
-    local preferred = {}
-    local fallback = {}
-    local seen = {}
-    local anyTable = false
-
-    for _ = 1, maxPages do
-        local page = browserPageCursor
-        browserPageCursor = (page % totalPages) + 1
-
-        local ok, result = pcall(function()
-            return browser:InvokeServer(page)
-        end)
+        setStatus(string.format("Fetch list [%d/%d]...", idx, #waitSteps), "info")
+        local t0 = os.clock()
+        lastListCallAt = t0
+        local ok, result = invokeWithTimeout(browser, 5.5, "list")
+        lastFetchMs = math.floor((os.clock() - t0) * 1000)
 
         if ok and type(result) == "table" then
-            anyTable = true
+            local parsed = {}
             for srvId, info in pairs(result) do
-                if type(srvId) == "string" and srvId ~= "" and srvId ~= game.JobId
-                    and not visitedServers[srvId]
-                    and not restrictedJobIds[srvId]
-                    and not seen[srvId] then
-                    local playing = 0
-                    local maxCap = 12
-                    if type(info) == "table" then
-                        playing = tonumber(info.Count or info.playing or info.Players) or 0
-                        maxCap = tonumber(info.MaxPlayers or info.maxPlayers) or 12
-                    end
-                    local allowedMax = math.min(reqMax, maxCap - 1)
-                    if playing >= 1 and playing < maxCap then
-                        seen[srvId] = true
-                        local entry = {
-                            id = srvId,
-                            playing = playing,
-                            maxPlayers = maxCap,
-                            tier = (playing >= reqMin and playing <= allowedMax) and 1 or 2,
-                            source = "browser",
-                        }
-                        if entry.tier == 1 then
-                            preferred[#preferred + 1] = entry
-                        else
-                            fallback[#fallback + 1] = entry
-                        end
+                if type(srvId) == "string" and #srvId >= 8 and type(info) == "table" then
+                    parsed[#parsed + 1] = {
+                        id = srvId,
+                        c = tonumber(info.Count or info.playing or info.Players or info.playerCount) or 99,
+                        b = tonumber(info.Bounty or info.bounty) or 0,
+                        r = tostring(info.Region or info.region or "?"),
+                    }
+                end
+            end
+            if #parsed > 0 then
+                browserList = parsed
+                browserFetchedAt = os.time()
+                browserPlaceId = tostring(lastPlaceId or game.PlaceId)
+                saveHistory(Utils or lastUtils)
+                local elig = #getEligibleBrowserServers(Config)
+                setStatus(string.format("OK %d srv (%d cocok, %dms)", #parsed, elig, lastFetchMs), "ok")
+                return true, #parsed
+            end
+        end
+    end
+
+    setStatus("Gagal fetch __ServerBrowser (list nil)", "err")
+    return false, "browser list empty"
+end
+
+function Hop.RefreshBrowserPool(placeId, Config, Utils, force)
+    lastPlaceId = tonumber(placeId) or game.PlaceId
+    lastConfig = Config or lastConfig
+    lastUtils = Utils or lastUtils
+    ensureHistoryLoaded(lastUtils, lastConfig)
+    stopHopReq = false
+    return fetchBrowserListInternal(lastConfig, lastUtils, force ~= false)
+end
+
+local function doBrowserHopSequence(Config, Utils)
+    local browser = getServerBrowserRemote()
+    if not browser then
+        setStatus("__ServerBrowser tidak ditemukan", "err")
+        return false, "__ServerBrowser unavailable"
+    end
+
+    local okList, listErr = fetchBrowserListInternal(Config, Utils, false)
+    if not okList then
+        return false, listErr
+    end
+
+    local maxTries = math.max(1, math.min(5, math.floor(tonumber(Config and Config.BrowserMaxTries) or 3)))
+    local tpWait = math.max(4, math.min(20, tonumber(Config and Config.BrowserTpWaitSeconds) or 8))
+
+    for tryIdx = 1, maxTries do
+        if stopHopReq then
+            setStatus("Hop dibatalkan", "warn")
+            return false, "stopped"
+        end
+
+        pruneVisited(getCacheTTL(Config))
+        pruneRestricted(getRestrictedTTL(Config))
+        local eligible = getEligibleBrowserServers(Config)
+        if #eligible == 0 then
+            setStatus("0 server cocok filter, refresh list...", "warn")
+            local okRef = fetchBrowserListInternal(Config, Utils, true)
+            if not okRef then break end
+            eligible = getEligibleBrowserServers(Config)
+            if #eligible == 0 then
+                setStatus("Tidak ada server cocok filter!", "err")
+                return false, "No matching browser server"
+            end
+        end
+
+        local cand = pickBrowserCandidate(eligible, Config)
+        if not cand then break end
+
+        local sinceTp = os.clock() - lastBrowserTpAt
+        if lastBrowserTpAt > 0 and sinceTp < 2.0 then
+            local endWait = os.clock() + (2.0 - sinceTp)
+            while (not stopHopReq) and os.clock() < endWait do
+                task.wait(0.1)
+            end
+            if stopHopReq then return false, "stopped" end
+        end
+
+        visitedServers[cand.id] = os.time()
+        saveHistory(Utils)
+
+        isTeleporting = true
+        teleportStartedAt = os.clock()
+        lastAttemptedJobId = cand.id
+        lastTpFailedFlag = false
+        lastBrowserTpAt = os.clock()
+
+        local shortId = string.sub(cand.id, 1, 8)
+        setStatus(string.format("[%d/%d] TP -> %s (%d/12 %s)", tryIdx, maxTries, shortId, cand.c, cand.r ~= "" and cand.r or "?"), "info")
+        notify(Utils, "tp_go", "Delta Hopper", string.format("TP -> %s (%d/12)", shortId, cand.c), 3)
+
+        local invDone = false
+        local invOk, invRes = false, nil
+        task.spawn(function()
+            invOk, invRes = pcall(function()
+                return browser:InvokeServer("teleport", cand.id)
+            end)
+            invDone = true
+        end)
+
+        local deadline = os.clock() + tpWait
+        local failedNow = false
+        while os.clock() < deadline do
+            if stopHopReq then
+                isTeleporting = false
+                lastAttemptedJobId = nil
+                setStatus("Hop dibatalkan", "warn")
+                return false, "stopped"
+            end
+            if lastTpFailedFlag then
+                failedNow = true
+                break
+            end
+            if invDone then
+                if (not invOk) or invRes == false then
+                    failedNow = true
+                    break
+                end
+                if type(invRes) == "string" then
+                    local low = string.lower(invRes)
+                    if low:find("fail", 1, true)
+                        or low:find("full", 1, true)
+                        or low:find("error", 1, true)
+                        or low:find("cooldown", 1, true) then
+                        failedNow = true
+                        break
                     end
                 end
             end
-        elseif not ok then
-            break
+            task.wait(0.2)
         end
 
-        if (#preferred + #fallback) >= 20 then
-            break
+        isTeleporting = false
+        if stopHopReq then
+            lastAttemptedJobId = nil
+            setStatus("Hop dibatalkan", "warn")
+            return false, "stopped"
+        end
+        if failedNow then
+            setStatus(string.format("%s gagal/penuh, coba lain...", shortId), "warn")
+        else
+            setStatus(string.format("Belum pindah dari %s, coba lain...", shortId), "warn")
         end
     end
 
-    if not anyTable then
-        local cd = (Config and tonumber(Config.BrowserCooldownSeconds)) or 180
-        browserDisabledUntil = os.clock() + cd
-        return nil, "__ServerBrowser error"
-    end
-
-    if #preferred > 0 or #fallback > 0 then
-        shuffleList(fallback)
-        shuffleList(preferred)
-        table.clear(serverPool)
-        for _, e in ipairs(fallback) do serverPool[#serverPool + 1] = e end
-        for _, e in ipairs(preferred) do serverPool[#serverPool + 1] = e end
-        serverPoolUpdatedAt = os.clock()
-        serverPoolSavedEpoch = os.time()
-        serverPoolMeta = currentMeta
-        local chosen = table.remove(serverPool)
-        saveHistory(Utils)
-        return chosen.id, chosen
-    end
-
-    return nil, "No browser server matched"
+    lastAttemptedJobId = nil
+    setStatus("Semua percobaan gagal, tunggu cooldown", "err")
+    return false, "exhausted"
 end
 
 function Hop.FindNextServer(placeId, Config, Utils)
@@ -605,12 +908,10 @@ function Hop.FindNextServer(placeId, Config, Utils)
         return pooledId, pooledSrv
     end
 
-    -- 1. Hybrid Primary: Blox Fruits internal __ServerBrowser (0 HTTP requests)
-    if Config and Config.UseHybridHop ~= false and Config.PreferServerBrowser ~= false then
-        local browserId, browserSrv = fetchFromServerBrowser(lastPlaceId, Config, Utils, currentMeta)
-        if browserId then
-            return browserId, browserSrv
-        end
+    -- 1. Verified __ServerBrowser is executed via doBrowserHopSequence() inside HopOnce().
+    -- 2. Optional Games V1 API fallback (disabled by default -> 0% HTTP 429)
+    if not (Config and Config.UseGamesApiFallback == true) then
+        return nil, "Browser unavailable - random hop"
     end
 
     local cooldownLeft = rateLimitUntil - os.clock()
@@ -752,6 +1053,7 @@ local function ensureFailListener()
         if failedPlayer and failedPlayer ~= Players.LocalPlayer then return end
 
         local badId = lastAttemptedJobId
+        lastTpFailedFlag = true
         isTeleporting = false
         lastAttemptedJobId = nil
 
@@ -816,12 +1118,18 @@ function Hop.TeleportToJobId(placeId, targetJobId, Utils, source)
     if viaBrowser then
         local browser = getServerBrowserRemote()
         if browser then
-            local okBrowser = pcall(function()
-                browser:InvokeServer("teleport", targetJobId)
+            local okBrowser, resBrowser = pcall(function()
+                return browser:InvokeServer("teleport", targetJobId)
             end)
-            if okBrowser then
+            if okBrowser and resBrowser ~= false then
                 return true
             end
+            if not (lastConfig and lastConfig.FallbackRandomTeleport == true) then
+                isTeleporting = false
+                lastAttemptedJobId = nil
+                return false, "Browser teleport rejected"
+            end
+            warn("[DeltaHopper] __ServerBrowser teleport rejected; falling back to TeleportToPlaceInstance.")
         end
     end
 
@@ -866,6 +1174,8 @@ function Hop.TeleportToRandomServer(placeId, Utils, reason)
         msg = "Direct random hop (Roblox matchmaking)..."
     elseif reasonStr:find("429", 1, true) or reasonStr:lower():find("rate limit", 1, true) then
         msg = "API 429 - hopping via Roblox matchmaking..."
+    elseif reasonStr:lower():find("browser", 1, true) then
+        msg = "Browser skipped - hopping via Roblox matchmaking..."
     else
         msg = "Fallback: hopping via Roblox matchmaking..."
     end
@@ -892,6 +1202,9 @@ function Hop.HopOnce(placeId, Config, Utils)
     if not lastConfig or not lastUtils then
         return false, "Missing Config or Utils"
     end
+    if isHopOnceRunning then
+        return false, "Hop already running"
+    end
 
     ensureHistoryLoaded(lastUtils, lastConfig)
     ensureFailListener()
@@ -901,27 +1214,52 @@ function Hop.HopOnce(placeId, Config, Utils)
 
     local waitLeft = nextHopAllowedAt - os.clock()
     if waitLeft > 0 then
+        setStatus(string.format("Cooldown %ds...", math.ceil(waitLeft)), "warn")
         notify(lastUtils, "tp_wait", "Delta Hopper", string.format("Cooling down (%ds) before next hop...", math.ceil(waitLeft)), 3)
         return false, string.format("Cooldown %ds", math.ceil(waitLeft))
     end
 
-    if lastConfig.DirectRandomHop == true then
-        return Hop.TeleportToRandomServer(lastPlaceId, lastUtils, "direct")
-    end
+    stopHopReq = false
+    isHopOnceRunning = true
+    local ok, res = false, nil
 
-    local targetId, srvOrErr = Hop.FindNextServer(lastPlaceId, lastConfig, lastUtils)
-    if targetId then
-        local source = (type(srvOrErr) == "table") and srvOrErr.source or "api"
-        return Hop.TeleportToJobId(lastPlaceId, targetId, lastUtils, source)
-    end
-    local errMsg = srvOrErr
+    local runOk, runErr = pcall(function()
+        if lastConfig.DirectRandomHop == true then
+            setStatus("Direct random matchmaking...", "warn")
+            ok, res = Hop.TeleportToRandomServer(lastPlaceId, lastUtils, "direct")
+            return
+        end
 
-    if lastConfig.FallbackRandomTeleport ~= false then
-        return Hop.TeleportToRandomServer(lastPlaceId, lastUtils, errMsg)
-    end
+        if lastConfig.UseHybridHop ~= false and lastConfig.PreferServerBrowser ~= false then
+            ok, res = doBrowserHopSequence(lastConfig, lastUtils)
+            if ok or res == "stopped" then
+                return
+            end
+        end
 
-    notify(lastUtils, "hop_err", "Delta Hopper", tostring(errMsg or "No available server found."), 4)
-    return false, errMsg or "No server found"
+        if lastConfig.UseGamesApiFallback == true then
+            setStatus("Fallback Games V1 API...", "warn")
+            local targetId, srvOrErr = Hop.FindNextServer(lastPlaceId, lastConfig, lastUtils)
+            if targetId then
+                local source = (type(srvOrErr) == "table") and srvOrErr.source or "api"
+                ok, res = Hop.TeleportToJobId(lastPlaceId, targetId, lastUtils, source)
+                return
+            end
+            res = srvOrErr
+        end
+
+        if lastConfig.FallbackRandomTeleport == true then
+            setStatus("Fallback TeleportService (Risk 773)...", "warn")
+            ok, res = Hop.TeleportToRandomServer(lastPlaceId, lastUtils, res)
+        end
+    end)
+
+    isHopOnceRunning = false
+    if not runOk then
+        setStatus("Hop error: " .. tostring(runErr), "err")
+        return false, runErr
+    end
+    return ok, res
 end
 
 function Hop.StartAutoHop(placeId, Config, Utils, scanCallback, onStopCallback)
@@ -939,7 +1277,7 @@ function Hop.StartAutoHop(placeId, Config, Utils, scanCallback, onStopCallback)
             if isFirstScan then
                 isFirstScan = false
                 local settle = tonumber(Config.FastScanDelay)
-                if settle == nil then settle = 1.0 end
+                if settle == nil then settle = 0.8 end
                 if settle > 0 then
                     waitInterruptible(settle)
                     if not isHoppingActive then break end
@@ -989,7 +1327,7 @@ function Hop.StartAutoHop(placeId, Config, Utils, scanCallback, onStopCallback)
             local hopWait
             if not hasTarget then
                 local fastDelay = tonumber(Config.EmptyServerHopDelay)
-                if fastDelay == nil then fastDelay = 0.15 end
+                if fastDelay == nil then fastDelay = 0.1 end
                 hopWait = fastDelay
             else
                 hopWait = tonumber(Config.HopDelay) or 12
@@ -1020,7 +1358,7 @@ function Hop.StartAutoHop(placeId, Config, Utils, scanCallback, onStopCallback)
                     -- Wait up to TELEPORT_LOCK_SECONDS; wakes early if TeleportInitFailed releases lock
                     local deadline = os.clock() + TELEPORT_LOCK_SECONDS
                     while isHoppingActive and isTeleportLocked() and os.clock() < deadline do
-                        task.wait(0.25)
+                        task.wait(0.15)
                     end
                 end
             end
@@ -1030,6 +1368,7 @@ end
 
 function Hop.StopAutoHop()
     isHoppingActive = false
+    stopHopReq = true
     if currentHopThread then
         pcall(task.cancel, currentHopThread)
         currentHopThread = nil
@@ -1042,8 +1381,10 @@ end
 
 function Hop.Destroy()
     Hop.StopAutoHop()
+    isHopOnceRunning = false
     isTeleporting = false
     lastAttemptedJobId = nil
+    statusListener = nil
     if teleportFailConn then
         pcall(function() teleportFailConn:Disconnect() end)
         teleportFailConn = nil
