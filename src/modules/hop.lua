@@ -1,5 +1,5 @@
 --[[
-    Blox Fruits Server Hopper Module (v2.6.3 AutoTeam + Verified __ServerBrowser + Anti-773)
+    Blox Fruits Server Hopper Module (v2.6.4 Optimized + AutoTeam + Anti-773)
     - Fixes stuck HTTP 429 loops on Delta Mobile / shared Wi-Fi / ISP CGNAT IPs:
       1. Persistent DeltaBlox_HopCache.json v2 (saves visited, Error 773 restricted
          blacklist, remaining serverPool, and active HTTP 429 cooldown across hops).
@@ -53,7 +53,21 @@ local browserDisabledUntil = 0
 
 local unpackFn = table.unpack or unpack
 local browserRef = nil
+local lastBrowserMissAt = 0
+local BROWSER_MISS_COOLDOWN = 15
 local browserList = {}       -- { { id = "...", c = 4, b = 123456, r = "Singapore" }, ... }
+
+local function applyJitter(baseSec, minRatio, maxRatio, minAdd, maxAdd)
+    local base = math.max(0, tonumber(baseSec) or 0)
+    if base < 0.5 then
+        local a = minAdd or 0.05
+        local b = maxAdd or 0.25
+        return base + a + math.random() * (b - a)
+    end
+    local lo = minRatio or 0.90
+    local hi = maxRatio or 1.15
+    return math.max(0.05, base * (lo + math.random() * (hi - lo)))
+end
 local browserFetchedAt = 0   -- os.time()
 local browserPlaceId = ""
 local lastListCallAt = 0     -- os.clock()
@@ -665,21 +679,29 @@ local function getServerBrowserRemote()
     local remote = ReplicatedStorage:FindFirstChild("__ServerBrowser")
     if remote and remote:IsA("RemoteFunction") then
         browserRef = remote
+        lastBrowserMissAt = 0
         return remote
     end
     if remote then
         local ok, isFn = pcall(function() return type(remote.InvokeServer) == "function" end)
         if ok and isFn then
             browserRef = remote
+            lastBrowserMissAt = 0
             return remote
         end
+    end
+    local now = os.clock()
+    if lastBrowserMissAt > 0 and (now - lastBrowserMissAt) < BROWSER_MISS_COOLDOWN then
+        return nil
     end
     for _, inst in ipairs(ReplicatedStorage:GetDescendants()) do
         if inst:IsA("RemoteFunction") and string.find(string.lower(inst.Name), "serverbrowser", 1, true) then
             browserRef = inst
+            lastBrowserMissAt = 0
             return inst
         end
     end
+    lastBrowserMissAt = now
     return nil
 end
 
@@ -951,7 +973,7 @@ function Hop.FindNextServer(placeId, Config, Utils)
             if non429Errors >= 2 or attempts >= maxAttempts then
                 return nil, errMsg or "Network error fetching server list"
             end
-            smartWait(2.0)
+            smartWait(applyJitter(2.0, 0.95, 1.15))
         else
             consecutive429 = 0
             rateLimitUntil = 0
@@ -1033,13 +1055,13 @@ function Hop.FindNextServer(placeId, Config, Utils)
                     end
                     saveHistory(Utils)
                     if attempts < maxAttempts then
-                        smartWait(2.5)
+                        smartWait(applyJitter(2.5, 0.92, 1.15))
                     end
                 else
                     break
                 end
             elseif attempts < maxAttempts then
-                smartWait(2.5)
+                smartWait(applyJitter(2.5, 0.92, 1.15))
             end
         end
     end
@@ -1294,7 +1316,7 @@ function Hop.StartAutoHop(placeId, Config, Utils, scanCallback, onStopCallback)
                 local settle = tonumber(Config.FastScanDelay)
                 if settle == nil then settle = 0.8 end
                 if settle > 0 then
-                    waitInterruptible(settle)
+                    waitInterruptible(applyJitter(settle, 0.90, 1.18, 0.05, 0.20))
                     if not isHoppingActive then break end
                 end
             end
@@ -1343,9 +1365,9 @@ function Hop.StartAutoHop(placeId, Config, Utils, scanCallback, onStopCallback)
             if not hasTarget then
                 local fastDelay = tonumber(Config.EmptyServerHopDelay)
                 if fastDelay == nil then fastDelay = 0.1 end
-                hopWait = fastDelay
+                hopWait = applyJitter(fastDelay, 0.95, 1.25, 0.05, 0.25)
             else
-                hopWait = tonumber(Config.HopDelay) or 12
+                hopWait = applyJitter(tonumber(Config.HopDelay) or 12, 0.90, 1.15)
             end
             waitInterruptible(hopWait)
             if not isHoppingActive then break end
@@ -1355,12 +1377,12 @@ function Hop.StartAutoHop(placeId, Config, Utils, scanCallback, onStopCallback)
                 coolLeft = math.max(coolLeft, rateLimitUntil - os.clock())
             end
             if coolLeft > 0 then
-                waitInterruptible(coolLeft)
+                waitInterruptible(coolLeft + 0.05 + math.random() * 0.20)
                 if not isHoppingActive then break end
             end
 
             if isTeleportLocked() then
-                waitInterruptible(1)
+                waitInterruptible(applyJitter(1.0, 0.95, 1.20))
             else
                 local ok = Hop.HopOnce(lastPlaceId, Config, Utils)
                 if not ok then
@@ -1368,7 +1390,7 @@ function Hop.StartAutoHop(placeId, Config, Utils, scanCallback, onStopCallback)
                     if not canUseRandomFallback(Config) then
                         waitSec = math.max(waitSec, rateLimitUntil - os.clock())
                     end
-                    waitInterruptible(waitSec)
+                    waitInterruptible(applyJitter(waitSec, 0.95, 1.12))
                 else
                     -- Wait up to TELEPORT_LOCK_SECONDS; wakes early if TeleportInitFailed releases lock
                     local deadline = os.clock() + TELEPORT_LOCK_SECONDS
@@ -1399,6 +1421,8 @@ function Hop.Destroy()
     isHopOnceRunning = false
     isTeleporting = false
     lastAttemptedJobId = nil
+    browserRef = nil
+    lastBrowserMissAt = 0
     statusListener = nil
     if teleportFailConn then
         pcall(function() teleportFailConn:Disconnect() end)

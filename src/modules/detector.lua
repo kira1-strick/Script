@@ -1,5 +1,5 @@
 --[[
-    Blox Fruits Detector Module (v2.4 Patched)
+    Blox Fruits Detector Module (v2.6.4 Optimized)
     - Exact-first + gated substring fruit matching (prevents Door/IceCastle/ControlPanel/non-fruit false positives)
     - Inspects fruit attributes (OriginalName/FruitName) & only Tool/Model/BasePart direct children
     - No Vector3.new(0,0,0) void fallback on fruits/bosses
@@ -80,19 +80,42 @@ local function getSeaFallback(Utils)
     return 0
 end
 
+local BOSS_TIER_WEIGHT = { Raid = 1, Elite = 2, Special = 3, Boss = 4 }
+local normCache = {}
+local normCacheCount = 0
+local bossStripCache = {}
+local bossStripCacheCount = 0
+
 local function normalizeKey(str)
     if not str then return "" end
-    local s = tostring(str):lower()
+    local key = tostring(str)
+    local cached = normCache[key]
+    if cached ~= nil then return cached end
+    local s = key:lower()
     s = s:gsub("fruit", "")
     s = s:gsub("[%s%-_%.,%(%)]+", "")
+    if normCacheCount >= 256 then
+        normCache = {}
+        normCacheCount = 0
+    end
+    normCache[key] = s
+    normCacheCount = normCacheCount + 1
     return s
 end
 
 local function stripBossSuffix(str)
     if not str then return "" end
-    local s = tostring(str)
-    s = s:gsub("%s*%[.-%]%s*$", "")
+    local key = tostring(str)
+    local cached = bossStripCache[key]
+    if cached ~= nil then return cached end
+    local s = key:gsub("%s*%[.-%]%s*$", "")
     s = s:gsub("^%s+", ""):gsub("%s+$", "")
+    if bossStripCacheCount >= 256 then
+        bossStripCache = {}
+        bossStripCacheCount = 0
+    end
+    bossStripCache[key] = s
+    bossStripCacheCount = bossStripCacheCount + 1
     return s
 end
 
@@ -173,21 +196,23 @@ local function getPlayerPos()
 end
 
 -- 1. Scan for Spawned Fruits in Workspace root
-function Detector.ScanFruits(Config, Constants)
+function Detector.ScanFruits(Config, Constants, wsChildren)
     local foundFruits = {}
     local myPos = getPlayerPos()
     local seen = {}
 
     pcall(function()
-        for _, obj in ipairs(Workspace:GetChildren()) do
-            if not seen[obj] and (obj:IsA("Tool") or obj:IsA("Model")) then
-                local isCharacter = (Players:GetPlayerFromCharacter(obj) ~= nil)
-                    or (obj:FindFirstChildOfClass("Humanoid") ~= nil)
+        local children = wsChildren or Workspace:GetChildren()
+        for _, obj in ipairs(children) do
+            if not seen[obj] then
+                local isToolObj = obj:IsA("Tool")
+                if isToolObj or obj:IsA("Model") then
+                    local isCharacter = (Players:GetPlayerFromCharacter(obj) ~= nil)
+                        or (obj:FindFirstChildOfClass("Humanoid") ~= nil)
 
-                if not isCharacter then
-                    local rawName = obj.Name
-                    local lowerRaw = rawName:lower()
-                    local isToolObj = obj:IsA("Tool")
+                    if not isCharacter then
+                        local rawName = obj.Name
+                        local lowerRaw = rawName:lower()
                     local hasFruitWord = (lowerRaw:find("fruit", 1, true) ~= nil)
                     local looksLikeWeapon = (lowerRaw:find("sword", 1, true) ~= nil)
                         or (lowerRaw:find("dark blade", 1, true) ~= nil)
@@ -210,14 +235,26 @@ function Detector.ScanFruits(Config, Constants)
                         end
                     end
 
-                    -- Inspect direct Tool/Model/BasePart children only for fruit wrappers / Handle models
-                    if not fruitData and (hasFruitWord or obj:FindFirstChild("Handle")) then
+                    local handleObj = nil
+                    if not fruitData and not hasFruitWord then
+                        handleObj = obj:FindFirstChild("Handle")
+                    end
+
+                    -- Inspect direct Tool/Model/BasePart children (Name + OriginalName/FruitName attributes)
+                    if not fruitData and (hasFruitWord or handleObj) then
                         for _, child in ipairs(obj:GetChildren()) do
                             if child:IsA("Tool") or child:IsA("Model") or child:IsA("BasePart") then
                                 local cLower = child.Name:lower()
                                 local cAllowSub = (cLower:find("fruit", 1, true) ~= nil)
                                     or (hasFruitWord and child:IsA("Tool"))
                                 fruitBase, fruitData = findFruitData(child.Name, Constants, cAllowSub)
+                                if not fruitData then
+                                    local cAttr = child:GetAttribute("OriginalName") or child:GetAttribute("FruitName")
+                                    if type(cAttr) == "string" and #cAttr >= 3 then
+                                        local cAttrHasFruit = cAttr:lower():find("fruit", 1, true) ~= nil
+                                        fruitBase, fruitData = findFruitData(cAttr, Constants, cAttrHasFruit or cAllowSub)
+                                    end
+                                end
                                 if fruitData then break end
                             end
                         end
@@ -225,7 +262,7 @@ function Detector.ScanFruits(Config, Constants)
 
                     if fruitData then
                         seen[obj] = true
-                        local handle = obj:FindFirstChild("Handle") or obj:FindFirstChildWhichIsA("BasePart")
+                        local handle = handleObj or obj:FindFirstChild("Handle") or obj:FindFirstChildWhichIsA("BasePart")
                         local pos = handle and handle.Position or nil
                         local dist = (myPos and pos) and math.floor((myPos - pos).Magnitude) or 0
 
@@ -253,6 +290,7 @@ function Detector.ScanFruits(Config, Constants)
                             }
                         end
                     end
+                    end
                 end
             end
         end
@@ -269,7 +307,7 @@ function Detector.ScanFruits(Config, Constants)
 end
 
 -- 2. Scan for Active Bosses (respects Sea, [Lv. ...] suffix, tiers, and min 1% HP while alive)
-function Detector.ScanBosses(Config, Constants, Utils)
+function Detector.ScanBosses(Config, Constants, Utils, wsChildren)
     local foundBosses = {}
     local myPos = getPlayerPos()
     local currentSea = getSeaFallback(Utils)
@@ -364,7 +402,8 @@ function Detector.ScanBosses(Config, Constants, Utils)
             end
         end
 
-        for _, model in ipairs(Workspace:GetChildren()) do
+        local children = wsChildren or Workspace:GetChildren()
+        for _, model in ipairs(children) do
             if model:IsA("Model") and not seen[model] then
                 local eliteInfo, bossInfo = lookupBoss(model.Name)
                 if eliteInfo or bossInfo then
@@ -374,10 +413,9 @@ function Detector.ScanBosses(Config, Constants, Utils)
         end
     end)
 
-    local tierWeight = { Raid = 1, Elite = 2, Special = 3, Boss = 4 }
     table.sort(foundBosses, function(a, b)
-        local wa = tierWeight[a.Type] or 5
-        local wb = tierWeight[b.Type] or 5
+        local wa = BOSS_TIER_WEIGHT[a.Type] or 5
+        local wb = BOSS_TIER_WEIGHT[b.Type] or 5
         if wa ~= wb then return wa < wb end
         return (a.Distance or 0) < (b.Distance or 0)
     end)
@@ -386,7 +424,7 @@ function Detector.ScanBosses(Config, Constants, Utils)
 end
 
 -- 3. Scan for Mirage Island & Kitsune Island
-function Detector.ScanMirageIsland()
+function Detector.ScanMirageIsland(wsChildren)
     local result = { Found = false, Name = nil, Type = nil, Position = nil, Distance = 0, Instance = nil }
     local myPos = getPlayerPos()
 
@@ -434,7 +472,8 @@ function Detector.ScanMirageIsland()
             end
         end
 
-        for _, child in ipairs(Workspace:GetChildren()) do
+        local children = wsChildren or Workspace:GetChildren()
+        for _, child in ipairs(children) do
             if checkObject(child) then return end
         end
     end)
@@ -442,7 +481,12 @@ function Detector.ScanMirageIsland()
     return result
 end
 
--- 4. Scan for Full Moon (verified MoonTextureId 9709149431 + strict BoolValue check)
+local function isNightClockTime(clockTime)
+    local t = tonumber(clockTime) or 12
+    return (t >= 17.5 or t <= 6.5)
+end
+
+-- 4. Scan for Full Moon (verified MoonTextureId 9709149431 + strict BoolValue + night guard)
 function Detector.ScanFullMoon(Constants, Config)
     local result = {
         IsFullMoon = false,
@@ -510,6 +554,12 @@ function Detector.ScanFullMoon(Constants, Config)
             end
         end
     end)
+
+    if result.IsFullMoon and not isNightClockTime(result.ClockTime) then
+        result.IsFullMoon = false
+        result.MoonPercent = 0
+        result.Description = string.format("Not Night (ClockTime %.1f)", tonumber(result.ClockTime) or 0)
+    end
 
     return result
 end
@@ -660,7 +710,7 @@ function Detector.InspectRemotes(Utils)
     local info = Utils.InspectRemotes(60)
     local rState = Detector.GetRemoteStatus()
     local lines = {
-        "=== DeltaBlox Read-Only Remote Report (v2.4) ===",
+        "=== DeltaBlox Read-Only Remote Report (v2.6.4) ===",
         string.format("PlaceId: %s | Sea: %d | JobId: %s", tostring(info.PlaceId), info.Sea, info.JobId),
         string.format("CommF_: %s (%s)", info.CommFFound and "FOUND" or "MISSING", tostring(info.CommFClass or "n/a")),
         string.format("EliteHunter Cache: status=%s | value=%s", tostring(rState.Status), tostring(rState.Value or "nil")),
@@ -682,10 +732,12 @@ end
 
 -- Comprehensive scan aggregator
 function Detector.ScanAll(Config, Constants, Utils)
+    local wsChildren = nil
+    pcall(function() wsChildren = Workspace:GetChildren() end)
     local scanData = {
-        Fruits = Detector.ScanFruits(Config, Constants),
-        Bosses = Detector.ScanBosses(Config, Constants, Utils),
-        Mirage = Config.DetectMirageIsland and Detector.ScanMirageIsland() or { Found = false },
+        Fruits = Detector.ScanFruits(Config, Constants, wsChildren),
+        Bosses = Detector.ScanBosses(Config, Constants, Utils, wsChildren),
+        Mirage = Config.DetectMirageIsland and Detector.ScanMirageIsland(wsChildren) or { Found = false },
         FullMoon = Config.DetectFullMoon and Detector.ScanFullMoon(Constants, Config) or { IsFullMoon = false },
         SwordDealer = Config.DetectSwordDealer and Detector.ScanLegendarySwordDealer(Utils) or { Found = false },
         EliteProgress = Detector.GetEliteProgressSafe(Config, Utils),

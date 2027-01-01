@@ -1,5 +1,5 @@
 --[[
-    Blox Fruits UI Module - Redz Hub Style (Delta Mobile v2.6.3 Upgraded)
+    Blox Fruits UI Module - Redz Hub Style (Delta Mobile v2.6.4 Optimized)
     - Enlarged mobile-first layout: Large 540x352 (default) <-> Compact 448x298 toggle
     - Animated sliding pill toggles (entire row tappable for thumbs)
     - Segmented toggle bars + Expandable dropdown (Auto Pick Team: Off / Marines / Pirates)
@@ -77,29 +77,62 @@ end
 function UI.DestroyOldGuis()
     for _, parent in ipairs(UI.GetGuiParents()) do
         local guard = 0
-        local target = parent:FindFirstChild(GUI_NAME, true)
+        local target = parent:FindFirstChild(GUI_NAME)
         while target and guard < 8 do
             guard = guard + 1
             pcall(function() target:Destroy() end)
-            target = parent:FindFirstChild(GUI_NAME, true)
+            target = parent:FindFirstChild(GUI_NAME)
         end
 
         local floatGuard = 0
-        local floatLeftover = parent:FindFirstChild("DeltaFloatBtn", true)
+        local floatLeftover = parent:FindFirstChild("DeltaFloatBtn")
         while floatLeftover and floatGuard < 8 do
             floatGuard = floatGuard + 1
             pcall(function() floatLeftover:Destroy() end)
-            floatLeftover = parent:FindFirstChild("DeltaFloatBtn", true)
+            floatLeftover = parent:FindFirstChild("DeltaFloatBtn")
         end
     end
 end
 
+local LIVE_C_CARD = Color3.fromRGB(26, 29, 40)
+local LIVE_C_STROKE = Color3.fromRGB(43, 47, 64)
+local LIVE_C_TEXT = Color3.fromRGB(242, 244, 248)
+local LIVE_C_TEXT_MUTED = Color3.fromRGB(150, 157, 174)
+local LIVE_C_ACCENT = Color3.fromRGB(255, 51, 85)
+local LIVE_C_WHITE = Color3.fromRGB(255, 255, 255)
+local LIVE_C_BOSS = Color3.fromRGB(155, 89, 182)
+local LIVE_C_KITSUNE = Color3.fromRGB(41, 128, 185)
+local LIVE_C_MIRAGE = Color3.fromRGB(0, 168, 168)
+local LIVE_C_MIRAGE_BG = Color3.fromRGB(20, 45, 50)
+local LIVE_C_MIRAGE_TXT = Color3.fromRGB(0, 255, 240)
+local LIVE_C_MOON_BG = Color3.fromRGB(50, 45, 20)
+local LIVE_C_MOON_TXT = Color3.fromRGB(255, 215, 0)
+local LIVE_C_DEALER = Color3.fromRGB(26, 188, 156)
+local LIVE_C_ELITE_BG = Color3.fromRGB(32, 30, 48)
+local TOGGLE_TWEEN_INFO = TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local DROPDOWN_TWEEN_INFO = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local DROPDOWN_OPEN_STROKE = Color3.fromRGB(72, 78, 102)
+
 local resultConnections = {}
+local tpCardPool = {}
+local infoCardPool = {}
+local poolContainer = nil
+
 local function clearResultConnections()
     for _, conn in ipairs(resultConnections) do
         pcall(function() conn:Disconnect() end)
     end
     table.clear(resultConnections)
+    for _, slot in ipairs(tpCardPool) do
+        slot.Payload = nil
+        if slot.Conn then
+            pcall(function() slot.Conn:Disconnect() end)
+            slot.Conn = nil
+        end
+    end
+    table.clear(tpCardPool)
+    table.clear(infoCardPool)
+    poolContainer = nil
 end
 
 local function resolveFruitFilterMode(Config)
@@ -317,7 +350,7 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
     Title.Position = UDim2.new(0, 28, 0, 0)
     Title.BackgroundTransparency = 1
     Title.Font = Enum.Font.GothamBold
-    Title.Text = "REDZ STYLE • BLOX FRUITS v2.6.3"
+    Title.Text = "REDZ STYLE • BLOX FRUITS v2.6.4"
     Title.TextColor3 = C_TEXT
     Title.TextSize = 13
     Title.TextTruncate = Enum.TextTruncate.AtEnd
@@ -396,6 +429,7 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
     InfoText.TextXAlignment = Enum.TextXAlignment.Left
     InfoText.Parent = InfoBar
 
+    local lastInfoText = nil
     local function refreshInfoBar()
         local cap = Utils.GetMaxPlayers and Utils.GetMaxPlayers() or 12
         local poolInfo = ""
@@ -406,8 +440,12 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
                 poolInfo = string.format(" | 🌐 %d srv (%d cocok)", total, st.EligibleCount or 0)
             end
         end
-        InfoText.Text = string.format("🌊 Sea %d | 👥 %d/%d | 🆔 %s%s",
+        local nextText = string.format("🌊 Sea %d | 👥 %d/%d | 🆔 %s%s",
             Utils.GetCurrentSea(), #Players:GetPlayers(), cap, string.sub(tostring(game.JobId), 1, 8), poolInfo)
+        if nextText ~= lastInfoText then
+            lastInfoText = nextText
+            InfoText.Text = nextText
+        end
     end
     refreshInfoBar()
 
@@ -481,14 +519,23 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
         { id = "Live", label = "📋 Live Scan", page = tabLive },
     }
 
+    local currentActiveTabId = nil
+    local TAB_INACTIVE_BG = Color3.fromRGB(28, 31, 42)
+    local TAB_ACTIVE_TXT = Color3.fromRGB(255, 255, 255)
     local function switchTab(activeId)
+        if currentActiveTabId == activeId then return end
+        currentActiveTabId = activeId
         for _, item in ipairs(tabList) do
             local isActive = (item.id == activeId)
-            item.page.Visible = isActive
+            if item.page.Visible ~= isActive then
+                item.page.Visible = isActive
+            end
             local btn = tabButtons[item.id]
             if btn then
-                btn.BackgroundColor3 = isActive and C_ACCENT or Color3.fromRGB(28, 31, 42)
-                btn.TextColor3 = isActive and Color3.fromRGB(255, 255, 255) or C_TEXT_MUTED
+                local nextBg = isActive and C_ACCENT or TAB_INACTIVE_BG
+                local nextTxt = isActive and TAB_ACTIVE_TXT or C_TEXT_MUTED
+                if btn.BackgroundColor3 ~= nextBg then btn.BackgroundColor3 = nextBg end
+                if btn.TextColor3 ~= nextTxt then btn.TextColor3 = nextTxt end
             end
         end
     end
@@ -600,19 +647,26 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
         Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
 
         local state = (defaultVal == true)
+        local visualInitialized = false
+        local TOGGLE_ACTIVE_STROKE = Color3.fromRGB(46, 120, 82)
+        local TOGGLE_ON_POS = UDim2.new(1, -21, 0.5, -9)
+        local TOGGLE_OFF_POS = UDim2.new(0, 3, 0.5, -9)
         local function setVisual(newVal, instant)
-            state = (newVal == true)
+            local nextState = (newVal == true)
+            if visualInitialized and state == nextState then return end
+            visualInitialized = true
+            state = nextState
             local targetTrack = state and C_GREEN or C_GRAY
-            local targetPos = state and UDim2.new(1, -21, 0.5, -9) or UDim2.new(0, 3, 0.5, -9)
-            rowStroke.Color = state and Color3.fromRGB(46, 120, 82) or C_STROKE
+            local targetPos = state and TOGGLE_ON_POS or TOGGLE_OFF_POS
+            local nextStroke = state and TOGGLE_ACTIVE_STROKE or C_STROKE
+            if rowStroke.Color ~= nextStroke then rowStroke.Color = nextStroke end
             if instant then
                 track.BackgroundColor3 = targetTrack
                 knob.Position = targetPos
             else
                 local ok = pcall(function()
-                    local ti = TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-                    TweenService:Create(track, ti, { BackgroundColor3 = targetTrack }):Play()
-                    TweenService:Create(knob, ti, { Position = targetPos }):Play()
+                    TweenService:Create(track, TOGGLE_TWEEN_INFO, { BackgroundColor3 = targetTrack }):Play()
+                    TweenService:Create(knob, TOGGLE_TWEEN_INFO, { Position = targetPos }):Play()
                 end)
                 if not ok then
                     track.BackgroundColor3 = targetTrack
@@ -675,14 +729,22 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
 
         local btns = {}
         local count = #options
+        local lastSegVal = nil
+        local SEG_IDLE_BG = Color3.fromRGB(30, 33, 45)
+        local SEG_ACTIVE_TXT = Color3.fromRGB(255, 255, 255)
         local function paint(activeVal)
+            if lastSegVal == activeVal then return end
+            lastSegVal = activeVal
             for _, opt in ipairs(options) do
                 local b = btns[opt.value]
                 if b then
                     local active = (opt.value == activeVal)
-                    b.BackgroundColor3 = active and (opt.color or C_ACCENT) or Color3.fromRGB(30, 33, 45)
-                    b.TextColor3 = active and Color3.fromRGB(255, 255, 255) or C_TEXT_MUTED
-                    b.Font = active and Enum.Font.GothamBold or Enum.Font.GothamMedium
+                    local nextBg = active and (opt.color or C_ACCENT) or SEG_IDLE_BG
+                    local nextTxt = active and SEG_ACTIVE_TXT or C_TEXT_MUTED
+                    local nextFont = active and Enum.Font.GothamBold or Enum.Font.GothamMedium
+                    if b.BackgroundColor3 ~= nextBg then b.BackgroundColor3 = nextBg end
+                    if b.TextColor3 ~= nextTxt then b.TextColor3 = nextTxt end
+                    if b.Font ~= nextFont then b.Font = nextFont end
                 end
             end
         end
@@ -803,7 +865,7 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
             local myToken = openToken
             arrowLbl.Text = isOpen and "▴" or "▾"
             headerStroke.Color = isOpen and C_ACCENT or C_STROKE
-            cardStroke.Color = isOpen and Color3.fromRGB(72, 78, 102) or C_STROKE
+            cardStroke.Color = isOpen and DROPDOWN_OPEN_STROKE or C_STROKE
 
             local targetSize = UDim2.new(1, 0, 0, isOpen and OPEN_H or CLOSED_H)
             if isOpen then
@@ -816,8 +878,7 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
                 end
             else
                 local ok = pcall(function()
-                    local ti = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-                    TweenService:Create(container, ti, { Size = targetSize }):Play()
+                    TweenService:Create(container, DROPDOWN_TWEEN_INFO, { Size = targetSize }):Play()
                 end)
                 if not ok then
                     container.Size = targetSize
@@ -834,23 +895,35 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
             end
         end
 
+        local lastDropdownVal = nil
+        local DD_IDLE_BG = Color3.fromRGB(30, 33, 45)
+        local DD_WHITE = Color3.fromRGB(255, 255, 255)
         local function paint(activeVal, forceClose)
             local chosen = optByVal[activeVal] or options[1]
             if not chosen then return end
-            currentVal = chosen.value
-            selectedLbl.Text = chosen.label
-            dot.BackgroundColor3 = chosen.color or C_GRAY
+            if lastDropdownVal ~= chosen.value then
+                lastDropdownVal = chosen.value
+                currentVal = chosen.value
+                selectedLbl.Text = chosen.label
+                dot.BackgroundColor3 = chosen.color or C_GRAY
 
-            for _, opt in ipairs(options) do
-                local row = optRows[opt.value]
-                if row then
-                    local active = (opt.value == currentVal)
-                    row.btn.BackgroundColor3 = active and (opt.color or C_ACCENT) or Color3.fromRGB(30, 33, 45)
-                    row.lbl.TextColor3 = active and Color3.fromRGB(255, 255, 255) or C_TEXT_MUTED
-                    row.lbl.Font = active and Enum.Font.GothamBold or Enum.Font.GothamMedium
-                    row.check.Text = active and "✓" or ""
-                    row.stroke.Color = active and Color3.fromRGB(255, 255, 255) or C_STROKE
-                    row.stroke.Transparency = active and 0.72 or 0.35
+                for _, opt in ipairs(options) do
+                    local row = optRows[opt.value]
+                    if row then
+                        local active = (opt.value == currentVal)
+                        local nextBg = active and (opt.color or C_ACCENT) or DD_IDLE_BG
+                        local nextTxt = active and DD_WHITE or C_TEXT_MUTED
+                        local nextFont = active and Enum.Font.GothamBold or Enum.Font.GothamMedium
+                        local nextChk = active and "✓" or ""
+                        local nextStrk = active and DD_WHITE or C_STROKE
+                        local nextTr = active and 0.72 or 0.35
+                        if row.btn.BackgroundColor3 ~= nextBg then row.btn.BackgroundColor3 = nextBg end
+                        if row.lbl.TextColor3 ~= nextTxt then row.lbl.TextColor3 = nextTxt end
+                        if row.lbl.Font ~= nextFont then row.lbl.Font = nextFont end
+                        if row.check.Text ~= nextChk then row.check.Text = nextChk end
+                        if row.stroke.Color ~= nextStrk then row.stroke.Color = nextStrk end
+                        if row.stroke.Transparency ~= nextTr then row.stroke.Transparency = nextTr end
+                    end
                 end
             end
 
@@ -1042,6 +1115,7 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
     metaLine.TextXAlignment = Enum.TextXAlignment.Left
     metaLine.Parent = telemetryCard
 
+    local lastStatusText, lastStatusColor, lastMetaText = nil, nil, nil
     local function updateTelemetry(overrideMsg, overrideKind)
         local kind = overrideKind
         local msg = overrideMsg
@@ -1055,19 +1129,26 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
             msg = msg or st.LastStatus or "Idle"
             kind = kind or st.LastStatusKind or "info"
         end
-        statusLine.Text = tostring(msg or "Idle")
-        if kind == "ok" then
-            statusLine.TextColor3 = C_GREEN
-        elseif kind == "warn" then
-            statusLine.TextColor3 = C_AMBER
-        elseif kind == "err" then
-            statusLine.TextColor3 = C_RED
-        else
-            statusLine.TextColor3 = C_TEXT
+        local statusTxt = tostring(msg or "Idle")
+        if statusTxt ~= lastStatusText then
+            lastStatusText = statusTxt
+            statusLine.Text = statusTxt
+        end
+        local statusColor = (kind == "ok" and C_GREEN)
+            or (kind == "warn" and C_AMBER)
+            or (kind == "err" and C_RED)
+            or C_TEXT
+        if statusColor ~= lastStatusColor then
+            lastStatusColor = statusColor
+            statusLine.TextColor3 = statusColor
         end
         local ageTxt = (cacheAge >= 0) and (tostring(cacheAge) .. "s") or "-"
         local msTxt = (lastMs > 0) and (tostring(lastMs) .. "ms") or "-"
-        metaLine.Text = string.format("Pool: %d srv | Cocok: %d | Cache: %s | %s", browserCount, eligibleCount, ageTxt, msTxt)
+        local metaTxt = string.format("Pool: %d srv | Cocok: %d | Cache: %s | %s", browserCount, eligibleCount, ageTxt, msTxt)
+        if metaTxt ~= lastMetaText then
+            lastMetaText = metaTxt
+            metaLine.Text = metaTxt
+        end
         refreshInfoBar()
     end
 
@@ -1559,7 +1640,7 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
         applyFruitFilterMode(Config, currentMode)
         setFruitSeg(currentMode)
         applyWindowSize(Config.LargeUI ~= false, false, false)
-        updateTelemetry("Config di-reset ke default v2.6.3", "ok")
+        updateTelemetry("Config di-reset ke default v2.6.4", "ok")
         Utils.Notify("Config Reset", "Pengaturan default dikembalikan.", 3)
     end
 
@@ -1662,115 +1743,157 @@ function UI.RenderLiveResults(tabLive, scanResult, Config, Constants, Utils)
     local container = tabLive:FindFirstChild("ResultsContainer")
     if not container then return end
 
-    clearResultConnections()
-    for _, child in ipairs(container:GetChildren()) do
-        if child:IsA("Frame") then child:Destroy() end
+    if poolContainer ~= container then
+        clearResultConnections()
+        for _, child in ipairs(container:GetChildren()) do
+            if child:IsA("Frame") then child:Destroy() end
+        end
+        poolContainer = container
     end
 
-    local C_CARD = Color3.fromRGB(26, 29, 40)
-    local C_STROKE = Color3.fromRGB(43, 47, 64)
-    local C_TEXT = Color3.fromRGB(242, 244, 248)
-    local C_TEXT_MUTED = Color3.fromRGB(150, 157, 174)
-    local C_ACCENT = Color3.fromRGB(255, 51, 85)
+    local tpUsed = 0
+    local infoUsed = 0
     local itemCount = 0
 
-    local function addTeleportCard(titleText, descText, btnText, btnColor, targetInstance, fallbackPos, yOffset, notifyMsg, checkAlive)
-        local canTP = (targetInstance ~= nil) or (typeof(fallbackPos) == "Vector3")
-        itemCount = itemCount + 1
+    local function acquireTpSlot(index)
+        local slot = tpCardPool[index]
+        if slot and slot.Frame and slot.Frame.Parent == container then
+            return slot
+        end
+
         local itemFrame = Instance.new("Frame")
         itemFrame.Size = UDim2.new(1, 0, 0, 58)
-        itemFrame.BackgroundColor3 = C_CARD
+        itemFrame.BackgroundColor3 = LIVE_C_CARD
         itemFrame.BorderSizePixel = 0
-        itemFrame.LayoutOrder = itemCount
         itemFrame.ClipsDescendants = true
         itemFrame.Parent = container
         Instance.new("UICorner", itemFrame).CornerRadius = UDim.new(0, 8)
-        addStroke(itemFrame, C_STROKE, 1)
+        addStroke(itemFrame, LIVE_C_STROKE, 1)
 
         local title = Instance.new("TextLabel")
-        title.Size = UDim2.new(1, canTP and -118 or -20, 0, 22)
+        title.Size = UDim2.new(1, -118, 0, 22)
         title.Position = UDim2.new(0, 10, 0, 7)
         title.BackgroundTransparency = 1
         title.Font = Enum.Font.GothamBold
-        title.Text = titleText
-        title.TextColor3 = C_TEXT
+        title.TextColor3 = LIVE_C_TEXT
         title.TextSize = 12
         title.TextTruncate = Enum.TextTruncate.AtEnd
         title.TextXAlignment = Enum.TextXAlignment.Left
         title.Parent = itemFrame
 
         local desc = Instance.new("TextLabel")
-        desc.Size = UDim2.new(1, canTP and -118 or -20, 0, 18)
+        desc.Size = UDim2.new(1, -118, 0, 18)
         desc.Position = UDim2.new(0, 10, 0, 31)
         desc.BackgroundTransparency = 1
         desc.Font = Enum.Font.Gotham
-        desc.Text = descText
-        desc.TextColor3 = C_TEXT_MUTED
+        desc.TextColor3 = LIVE_C_TEXT_MUTED
         desc.TextSize = 11
         desc.TextTruncate = Enum.TextTruncate.AtEnd
         desc.TextXAlignment = Enum.TextXAlignment.Left
         desc.Parent = itemFrame
 
-        if canTP then
-            local tpBtn = Instance.new("TextButton")
-            tpBtn.Size = UDim2.new(0, 100, 0, 36)
-            tpBtn.Position = UDim2.new(1, -108, 0.5, -18)
-            tpBtn.BackgroundColor3 = btnColor
-            tpBtn.BorderSizePixel = 0
-            tpBtn.Font = Enum.Font.GothamBold
-            tpBtn.Text = btnText
-            tpBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-            tpBtn.TextSize = 11
-            tpBtn.TextTruncate = Enum.TextTruncate.AtEnd
-            tpBtn.Parent = itemFrame
-            Instance.new("UICorner", tpBtn).CornerRadius = UDim.new(0, 7)
+        local tpBtn = Instance.new("TextButton")
+        tpBtn.Size = UDim2.new(0, 100, 0, 36)
+        tpBtn.Position = UDim2.new(1, -108, 0.5, -18)
+        tpBtn.BorderSizePixel = 0
+        tpBtn.Font = Enum.Font.GothamBold
+        tpBtn.TextColor3 = LIVE_C_WHITE
+        tpBtn.TextSize = 11
+        tpBtn.TextTruncate = Enum.TextTruncate.AtEnd
+        tpBtn.Parent = itemFrame
+        Instance.new("UICorner", tpBtn).CornerRadius = UDim.new(0, 7)
 
-            resultConnections[#resultConnections + 1] = tpBtn.MouseButton1Click:Connect(function()
-                local livePos, reason = resolveLiveTargetPosition(targetInstance, fallbackPos, Utils, checkAlive)
-                if not livePos then
-                    if reason == "dead" then
-                        Utils.Notify("Target Gone", "Boss sudah dikalahkan.", 3)
-                    elseif reason == "gone" then
-                        Utils.Notify("Target Gone", "Target sudah despawn atau diambil.", 3)
-                    else
-                        Utils.Notify("Teleport Error", "Posisi target tidak tersedia.", 3)
-                    end
-                    return
+        slot = { Frame = itemFrame, Title = title, Desc = desc, TpBtn = tpBtn, Payload = nil, Conn = nil }
+        slot.Conn = tpBtn.MouseButton1Click:Connect(function()
+            local p = slot.Payload
+            if not p then return end
+            local livePos, reason = resolveLiveTargetPosition(p.TargetInstance, p.FallbackPos, p.Utils, p.CheckAlive)
+            if not livePos then
+                if reason == "dead" then
+                    p.Utils.Notify("Target Gone", "Boss sudah dikalahkan.", 3)
+                elseif reason == "gone" then
+                    p.Utils.Notify("Target Gone", "Target sudah despawn atau diambil.", 3)
+                else
+                    p.Utils.Notify("Teleport Error", "Posisi target tidak tersedia.", 3)
                 end
-                pcall(function()
-                    local char = Players.LocalPlayer.Character
-                    local hrp = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
-                    if hrp then
-                        hrp.CFrame = CFrame.new(livePos + Vector3.new(0, yOffset or 3, 0))
-                        Utils.Notify("Teleport", notifyMsg, 3)
-                    end
-                end)
+                return
+            end
+            pcall(function()
+                local lp = Players.LocalPlayer
+                local char = lp and lp.Character
+                local hrp = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
+                if hrp then
+                    hrp.CFrame = CFrame.new(livePos + Vector3.new(0, p.YOffset or 3, 0))
+                    p.Utils.Notify("Teleport", p.NotifyMsg, 3)
+                end
             end)
-        end
+        end)
+        tpCardPool[index] = slot
+        return slot
     end
 
-    local function addInfoCard(text, bgColor, textColor)
-        itemCount = itemCount + 1
+    local function acquireInfoSlot(index)
+        local slot = infoCardPool[index]
+        if slot and slot.Frame and slot.Frame.Parent == container then
+            return slot
+        end
+
         local itemFrame = Instance.new("Frame")
         itemFrame.Size = UDim2.new(1, 0, 0, 44)
-        itemFrame.BackgroundColor3 = bgColor
         itemFrame.BorderSizePixel = 0
-        itemFrame.LayoutOrder = itemCount
         itemFrame.Parent = container
         Instance.new("UICorner", itemFrame).CornerRadius = UDim.new(0, 8)
-        addStroke(itemFrame, C_STROKE, 1)
+        addStroke(itemFrame, LIVE_C_STROKE, 1)
 
         local title = Instance.new("TextLabel")
         title.Size = UDim2.new(1, -20, 1, 0)
         title.Position = UDim2.new(0, 10, 0, 0)
         title.BackgroundTransparency = 1
         title.Font = Enum.Font.GothamBold
-        title.Text = text
-        title.TextColor3 = textColor
         title.TextSize = 11
         title.TextWrapped = true
         title.TextXAlignment = Enum.TextXAlignment.Left
         title.Parent = itemFrame
+
+        slot = { Frame = itemFrame, Title = title }
+        infoCardPool[index] = slot
+        return slot
+    end
+
+    local function addInfoCard(text, bgColor, textColor)
+        itemCount = itemCount + 1
+        infoUsed = infoUsed + 1
+        local slot = acquireInfoSlot(infoUsed)
+        if slot.Frame.LayoutOrder ~= itemCount then slot.Frame.LayoutOrder = itemCount end
+        if slot.Frame.BackgroundColor3 ~= bgColor then slot.Frame.BackgroundColor3 = bgColor end
+        if slot.Title.Text ~= text then slot.Title.Text = text end
+        if slot.Title.TextColor3 ~= textColor then slot.Title.TextColor3 = textColor end
+        if not slot.Frame.Visible then slot.Frame.Visible = true end
+    end
+
+    local function addTeleportCard(titleText, descText, btnText, btnColor, targetInstance, fallbackPos, yOffset, notifyMsg, checkAlive)
+        local canTP = (targetInstance ~= nil) or (typeof(fallbackPos) == "Vector3")
+        if not canTP then
+            addInfoCard(titleText .. " • " .. descText, LIVE_C_CARD, LIVE_C_TEXT)
+            return
+        end
+        itemCount = itemCount + 1
+        tpUsed = tpUsed + 1
+        local slot = acquireTpSlot(tpUsed)
+        if slot.Frame.LayoutOrder ~= itemCount then slot.Frame.LayoutOrder = itemCount end
+        if slot.Title.Text ~= titleText then slot.Title.Text = titleText end
+        if slot.Desc.Text ~= descText then slot.Desc.Text = descText end
+        if slot.TpBtn.Text ~= btnText then slot.TpBtn.Text = btnText end
+        if slot.TpBtn.BackgroundColor3 ~= btnColor then slot.TpBtn.BackgroundColor3 = btnColor end
+        slot.Payload = {
+            TargetInstance = targetInstance,
+            FallbackPos = fallbackPos,
+            YOffset = yOffset,
+            NotifyMsg = notifyMsg,
+            CheckAlive = checkAlive,
+            Utils = Utils,
+        }
+        if not slot.Frame.Visible then slot.Frame.Visible = true end
     end
 
     for _, fruit in ipairs(scanResult.Fruits or {}) do
@@ -1779,7 +1902,7 @@ function UI.RenderLiveResults(tabLive, scanResult, Config, Constants, Utils)
         addTeleportCard(
             "🍇 " .. fruit.Name,
             fruit.RarityName .. priceText .. " | " .. tostring(fruit.Distance or 0) .. "m",
-            "TP Fruit ⚡", C_ACCENT, fruit.Instance, fruit.Position, 3, "Teleported to " .. fruit.Name .. "!", false
+            "TP Fruit ⚡", LIVE_C_ACCENT, fruit.Instance, fruit.Position, 3, "Teleported to " .. fruit.Name .. "!", false
         )
     end
 
@@ -1787,7 +1910,7 @@ function UI.RenderLiveResults(tabLive, scanResult, Config, Constants, Utils)
         addTeleportCard(
             "👑 " .. boss.Name,
             "Type: " .. boss.Type .. " | HP: " .. tostring(boss.HealthPercent) .. "% | " .. tostring(boss.Distance or 0) .. "m",
-            "TP Boss ⚔️", Color3.fromRGB(155, 89, 182), boss.Instance, boss.Position, 10, "Teleported to " .. boss.Name .. "!", true
+            "TP Boss ⚔️", LIVE_C_BOSS, boss.Instance, boss.Position, 10, "Teleported to " .. boss.Name .. "!", true
         )
     end
 
@@ -1796,21 +1919,19 @@ function UI.RenderLiveResults(tabLive, scanResult, Config, Constants, Utils)
         local distTxt = (scanResult.Mirage.Distance and scanResult.Mirage.Distance > 0)
             and (" | " .. tostring(scanResult.Mirage.Distance) .. "m") or ""
         if scanResult.Mirage.Position or scanResult.Mirage.Instance then
-            local tpColor = (scanResult.Mirage.Type == "Kitsune")
-                and Color3.fromRGB(41, 128, 185)
-                or Color3.fromRGB(0, 168, 168)
+            local tpColor = (scanResult.Mirage.Type == "Kitsune") and LIVE_C_KITSUNE or LIVE_C_MIRAGE
             addTeleportCard(
                 "🏝️ " .. name,
                 "Event island active" .. distTxt,
                 "TP Island 🏝️", tpColor, scanResult.Mirage.Instance, scanResult.Mirage.Position, 35, "Teleported to " .. name .. "!", false
             )
         else
-            addInfoCard("🏝️ " .. name .. " aktif di server ini!", Color3.fromRGB(20, 45, 50), Color3.fromRGB(0, 255, 240))
+            addInfoCard("🏝️ " .. name .. " aktif di server ini!", LIVE_C_MIRAGE_BG, LIVE_C_MIRAGE_TXT)
         end
     end
 
     if scanResult.FullMoon and scanResult.FullMoon.IsFullMoon then
-        addInfoCard("🌕 " .. (scanResult.FullMoon.Description or "Full Moon Active!"), Color3.fromRGB(50, 45, 20), Color3.fromRGB(255, 215, 0))
+        addInfoCard("🌕 " .. (scanResult.FullMoon.Description or "Full Moon Active!"), LIVE_C_MOON_BG, LIVE_C_MOON_TXT)
     end
 
     if scanResult.SwordDealer and scanResult.SwordDealer.Found then
@@ -1819,16 +1940,26 @@ function UI.RenderLiveResults(tabLive, scanResult, Config, Constants, Utils)
         addTeleportCard(
             "🗡️ Legendary Sword Dealer",
             "Sea 2 • Saishi / Oroshi / Shizu" .. distTxt,
-            "TP Dealer ⚔️", Color3.fromRGB(26, 188, 156), scanResult.SwordDealer.Instance, scanResult.SwordDealer.Location, 5, "Teleported to Legendary Sword Dealer!", false
+            "TP Dealer ⚔️", LIVE_C_DEALER, scanResult.SwordDealer.Instance, scanResult.SwordDealer.Location, 5, "Teleported to Legendary Sword Dealer!", false
         )
     end
 
     if scanResult.EliteProgress then
-        addInfoCard("📌 Elite Hunter Progress: " .. tostring(scanResult.EliteProgress), Color3.fromRGB(32, 30, 48), C_TEXT)
+        addInfoCard("📌 Elite Hunter Progress: " .. tostring(scanResult.EliteProgress), LIVE_C_ELITE_BG, LIVE_C_TEXT)
     end
 
     if itemCount == 0 then
-        addInfoCard("Tidak ada target cocok di server ini.", C_CARD, C_TEXT_MUTED)
+        addInfoCard("Tidak ada target cocok di server ini.", LIVE_C_CARD, LIVE_C_TEXT_MUTED)
+    end
+
+    for i = tpUsed + 1, #tpCardPool do
+        local slot = tpCardPool[i]
+        slot.Payload = nil
+        if slot.Frame.Visible then slot.Frame.Visible = false end
+    end
+    for i = infoUsed + 1, #infoCardPool do
+        local slot = infoCardPool[i]
+        if slot.Frame.Visible then slot.Frame.Visible = false end
     end
 end
 
@@ -1839,9 +1970,13 @@ local function normalizeFruitKey(rawName)
     local s = string.lower(tostring(rawName or ""))
     s = s:gsub("%s*fruit$", "")
     s = s:gsub("%s+", "")
-    local dashPos = string.find(s, "-", 1, true)
-    if dashPos then
-        s = string.sub(s, 1, dashPos - 1)
+    s = s:gsub("[%-%._%(%)]+", "")
+    if #s >= 6 and (#s % 2 == 0) then
+        local half = #s / 2
+        local first = string.sub(s, 1, half)
+        if first == string.sub(s, half + 1) then
+            return first
+        end
     end
     return s
 end
@@ -1857,11 +1992,16 @@ local function snapshotFruitTools()
     local map = {}
     local lp = Players.LocalPlayer
     if not lp then return map end
-    for _, container in ipairs({ lp:FindFirstChildOfClass("Backpack"), lp.Character }) do
-        if container then
-            for _, child in ipairs(container:GetChildren()) do
-                if isFruitToolObj(child) then map[child] = true end
-            end
+    local backpack = lp:FindFirstChildOfClass("Backpack")
+    if backpack then
+        for _, child in ipairs(backpack:GetChildren()) do
+            if isFruitToolObj(child) then map[child] = true end
+        end
+    end
+    local char = lp.Character
+    if char then
+        for _, child in ipairs(char:GetChildren()) do
+            if isFruitToolObj(child) then map[child] = true end
         end
     end
     return map
@@ -1870,11 +2010,16 @@ end
 local function findNewFruitTool(beforeMap)
     local lp = Players.LocalPlayer
     if not lp then return nil end
-    for _, container in ipairs({ lp:FindFirstChildOfClass("Backpack"), lp.Character }) do
-        if container then
-            for _, child in ipairs(container:GetChildren()) do
-                if isFruitToolObj(child) and not beforeMap[child] then return child end
-            end
+    local backpack = lp:FindFirstChildOfClass("Backpack")
+    if backpack then
+        for _, child in ipairs(backpack:GetChildren()) do
+            if isFruitToolObj(child) and not beforeMap[child] then return child end
+        end
+    end
+    local char = lp.Character
+    if char then
+        for _, child in ipairs(char:GetChildren()) do
+            if isFruitToolObj(child) and not beforeMap[child] then return child end
         end
     end
     return nil

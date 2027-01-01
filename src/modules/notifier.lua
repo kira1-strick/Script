@@ -1,5 +1,5 @@
 --[[
-    Blox Fruits Notifier Module (v2.4 Patched)
+    Blox Fruits Notifier Module (v2.6.4 Optimized)
     - Validates trimmed Discord Webhook URL (hostname + /api/webhooks/<id>/<token>)
     - Checks HTTP response.StatusCode (200..299) & response.Success (detects 400/404/429)
     - Uses Utils.FormatNumber for Beli/HP & live Utils.GetMaxPlayers()
@@ -109,7 +109,7 @@ function Notifier.TestWebhook(webhookUrl, Utils)
                     { name = "🎮 Place ID", value = string.format("`%s`", tostring(game.PlaceId)), inline = true },
                     { name = "🆔 Server Job ID", value = string.format("`%s`", tostring(game.JobId)), inline = true },
                 },
-                footer = { text = "Delta Blox Fruits Finder • v2.4" },
+                footer = { text = "Delta Blox Fruits Finder • v2.6.4" },
                 timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
             }
         }
@@ -153,7 +153,7 @@ function Notifier.NotifyFruit(fruit, Config, Constants, Utils)
                         { name = "🆔 Server JobId", value = string.format("```%s```", tostring(game.JobId)), inline = false },
                         { name = "⚡ Direct Join Code:", value = string.format("```lua\n%s\n```", joinScript), inline = false },
                     },
-                    footer = { text = "Delta Blox Fruits Finder • v2.4" },
+                    footer = { text = "Delta Blox Fruits Finder • v2.6.4" },
                     timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
                 }
             }
@@ -199,7 +199,7 @@ function Notifier.NotifyBoss(boss, Config, Constants, Utils)
                         { name = "🆔 Server JobId", value = string.format("```%s```", tostring(game.JobId)), inline = false },
                         { name = "⚡ Direct Join Code:", value = string.format("```lua\n%s\n```", joinScript), inline = false },
                     },
-                    footer = { text = "Delta Blox Fruits Finder • v2.4" },
+                    footer = { text = "Delta Blox Fruits Finder • v2.6.4" },
                     timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
                 }
             }
@@ -244,7 +244,7 @@ function Notifier.NotifyMirage(mirageData, Config, Constants, Utils)
                         { name = "🆔 Job ID", value = string.format("```%s```", tostring(game.JobId)), inline = false },
                         { name = "⚡ Direct Join Code:", value = string.format("```lua\n%s\n```", joinScript), inline = false },
                     },
-                    footer = { text = "Delta Blox Fruits Finder • v2.4" },
+                    footer = { text = "Delta Blox Fruits Finder • v2.6.4" },
                     timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
                 }
             }
@@ -284,7 +284,7 @@ function Notifier.NotifyFullMoon(moonData, Config, Constants, Utils)
                         { name = "🆔 Job ID", value = string.format("```%s```", tostring(game.JobId)), inline = false },
                         { name = "⚡ Direct Join Code:", value = string.format("```lua\n%s\n```", joinScript), inline = false },
                     },
-                    footer = { text = "Delta Blox Fruits Finder • v2.4" },
+                    footer = { text = "Delta Blox Fruits Finder • v2.6.4" },
                     timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
                 }
             }
@@ -323,7 +323,7 @@ function Notifier.NotifySwordDealer(dealerData, Config, Constants, Utils)
                         { name = "🆔 Job ID", value = string.format("```%s```", tostring(game.JobId)), inline = false },
                         { name = "⚡ Direct Join Code:", value = string.format("```lua\n%s\n```", joinScript), inline = false },
                     },
-                    footer = { text = "Delta Blox Fruits Finder • v2.4" },
+                    footer = { text = "Delta Blox Fruits Finder • v2.6.4" },
                     timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
                 }
             }
