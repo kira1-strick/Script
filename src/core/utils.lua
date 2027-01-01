@@ -1,5 +1,5 @@
 --[[
-    Blox Fruits Utils - Mobile / Delta Optimized (v2.6.2 Patched)
+    Blox Fruits Utils - Mobile / Delta Optimized (v2.6.3 Patched)
     Handles HTTP requests, clipboard, multitouch-safe dragging, notifications,
     audio, formatting helpers, viewport helper, and safe read-only CommF_ lookup.
 ]]
@@ -193,6 +193,243 @@ function Utils.GetCommF()
     end
     return nil, nil
 end
+
+-- ==========================================
+-- AUTO PICK TEAM (MARINES / PIRATES - FULL AFK)
+-- ==========================================
+local teamSelectBusy = false
+
+function Utils.GetSelectedTeam()
+    local lp = Players.LocalPlayer
+    if not lp then return nil end
+    local ok, name = pcall(function()
+        return lp.Team and lp.Team.Name or nil
+    end)
+    if ok and (name == "Marines" or name == "Pirates") then
+        return name
+    end
+    return nil
+end
+
+local function isGuiChainVisible(guiObj)
+    local curr = guiObj
+    while curr do
+        local okScreen, isScreen = pcall(function() return curr:IsA("ScreenGui") end)
+        if okScreen and isScreen then
+            local okEn, en = pcall(function() return curr.Enabled end)
+            return okEn and en ~= false
+        end
+        local okGui, isGui = pcall(function() return curr:IsA("GuiObject") end)
+        if okGui and isGui then
+            local okVis, vis = pcall(function() return curr.Visible end)
+            if not okVis or vis == false then
+                return false
+            end
+        end
+        local okP, parent = pcall(function() return curr.Parent end)
+        if not okP then break end
+        curr = parent
+    end
+    return false
+end
+
+local function findChooseTeamGui()
+    local lp = Players.LocalPlayer
+    if not lp then return nil end
+    local ok, gui = pcall(function()
+        local pg = lp:FindFirstChild("PlayerGui")
+        local main = pg and pg:FindFirstChild("Main")
+        local choose = main and main:FindFirstChild("ChooseTeam")
+        if choose and choose:IsA("GuiObject") then
+            return choose
+        end
+        return nil
+    end)
+    return (ok and gui) or nil
+end
+
+function Utils.NeedsTeamSelection()
+    local team = Utils.GetSelectedTeam()
+    local choose = findChooseTeamGui()
+    local chooseVisible = (choose ~= nil) and isGuiChainVisible(choose)
+    if not team then return true end
+    if chooseVisible then return true end
+    return false
+end
+
+local function tryClickChooseTeamButton(targetTeam)
+    local choose = findChooseTeamGui()
+    if not choose or not isGuiChainVisible(choose) then
+        return false
+    end
+    local clicked = false
+    pcall(function()
+        local container = choose:FindFirstChild("Container")
+        local teamFrame = container and container:FindFirstChild(targetTeam)
+        if not teamFrame then return end
+        local inner = teamFrame:FindFirstChild("Frame")
+        local btn = (inner and inner:FindFirstChild("TextButton"))
+            or teamFrame:FindFirstChildWhichIsA("TextButton", true)
+        if not btn then return end
+        if type(firesignal) == "function" then
+            pcall(firesignal, btn.Activated)
+            pcall(firesignal, btn.MouseButton1Click)
+            clicked = true
+        elseif type(getconnections) == "function" then
+            for _, sigName in ipairs({ "Activated", "MouseButton1Click" }) do
+                local okConns, conns = pcall(getconnections, btn[sigName])
+                if okConns and type(conns) == "table" then
+                    for _, conn in ipairs(conns) do
+                        if type(conn.Fire) == "function" then
+                            pcall(conn.Fire, conn)
+                            clicked = true
+                        elseif type(conn.Function) == "function" then
+                            pcall(conn.Function)
+                            clicked = true
+                        end
+                    end
+                end
+            end
+        end
+    end)
+    return clicked
+end
+
+local function invokeSetTeamWithTimeout(commF, targetTeam, timeoutSec)
+    local done = false
+    local callOk = false
+    task.spawn(function()
+        local ok = pcall(function()
+            commF:InvokeServer("SetTeam", targetTeam)
+        end)
+        callOk = ok
+        done = true
+    end)
+    local deadline = os.clock() + math.max(1, timeoutSec or 3)
+    while (not done) and os.clock() < deadline do
+        task.wait(0.1)
+    end
+    return done, callOk
+end
+
+function Utils.EnsureTeamSelected(Config, maxWaitSeconds, isCancelled)
+    local targetTeam = Config and Config.AutoTeam or "Off"
+    if targetTeam ~= "Marines" and targetTeam ~= "Pirates" then
+        return false, "disabled"
+    end
+    if not Utils.NeedsTeamSelection() then
+        return true, "already_selected"
+    end
+    local timeout = math.max(3, math.min(30, tonumber(maxWaitSeconds) or 14))
+    if teamSelectBusy then
+        local waitEnd = os.clock() + timeout
+        while teamSelectBusy and os.clock() < waitEnd do
+            if type(isCancelled) == "function" and isCancelled() then
+                return false, "cancelled"
+            end
+            task.wait(0.2)
+        end
+        if not Utils.NeedsTeamSelection() then
+            return true, "already_selected"
+        end
+        return false, "busy"
+    end
+
+    teamSelectBusy = true
+    local okRun, resBool, resReason = pcall(function()
+        local deadline = os.clock() + timeout
+
+        while os.clock() < deadline do
+            local okLoaded, loaded = pcall(function() return game:IsLoaded() end)
+            if okLoaded and loaded then break end
+            if type(isCancelled) == "function" and isCancelled() then
+                return false, "cancelled"
+            end
+            task.wait(0.2)
+        end
+
+        local attempts = 0
+        while os.clock() < deadline do
+            if type(isCancelled) == "function" and isCancelled() then
+                return false, "cancelled"
+            end
+            local liveTarget = Config and Config.AutoTeam or "Off"
+            if liveTarget ~= "Marines" and liveTarget ~= "Pirates" then
+                return false, "disabled"
+            end
+            targetTeam = liveTarget
+
+            if not Utils.NeedsTeamSelection() then
+                break
+            end
+
+            attempts = attempts + 1
+            local comm = Utils.GetCommF()
+            if comm then
+                local rem = math.max(1.5, math.min(3.5, deadline - os.clock()))
+                invokeSetTeamWithTimeout(comm, targetTeam, rem)
+            end
+
+            -- Poll briefly so we exit immediately when SetTeam succeeds
+            local pollEnd = os.clock() + 0.6
+            while os.clock() < pollEnd and Utils.NeedsTeamSelection() do
+                if type(isCancelled) == "function" and isCancelled() then
+                    return false, "cancelled"
+                end
+                task.wait(0.15)
+            end
+
+            if not Utils.NeedsTeamSelection() then
+                break
+            end
+
+            -- Fallback: click ChooseTeam UI button if still visible
+            if tryClickChooseTeamButton(targetTeam) then
+                local btnPollEnd = os.clock() + 0.6
+                while os.clock() < btnPollEnd and Utils.NeedsTeamSelection() do
+                    if type(isCancelled) == "function" and isCancelled() then
+                        return false, "cancelled"
+                    end
+                    task.wait(0.15)
+                end
+            end
+
+            if not Utils.NeedsTeamSelection() then
+                break
+            end
+            if attempts >= 8 then
+                break
+            end
+            task.wait(0.25)
+        end
+
+        if Utils.NeedsTeamSelection() then
+            return false, "timeout"
+        end
+
+        -- Wait briefly for Character + HumanoidRootPart so AutoTeleport works right away
+        local charDeadline = os.clock() + 4.5
+        local lp = Players.LocalPlayer
+        while lp and os.clock() < charDeadline do
+            if type(isCancelled) == "function" and isCancelled() then
+                break
+            end
+            local char = lp.Character
+            local hrp = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
+            if hrp then break end
+            task.wait(0.2)
+        end
+
+        return true, "selected:" .. targetTeam
+    end)
+    teamSelectBusy = false
+
+    if not okRun then
+        return false, tostring(resBool)
+    end
+    return resBool, resReason
+end
+
 
 -- Strictly read-only remote discovery (NEVER invokes/fires any remote)
 -- Lists children of ReplicatedStorage.Remotes and ReplicatedStorage.Modules.Net (if present)
@@ -694,7 +931,7 @@ end
 -- CONFIG PERSISTENCE (DeltaBloxFruits/DeltaBlox_Config.json)
 -- ==========================================
 local DEFAULT_CONFIG_SNAPSHOT = nil
-local CONFIG_SCHEMA_VERSION = 28
+local CONFIG_SCHEMA_VERSION = 29
 local CONFIG_KEYS = {
     "ConfigVersion",
     "WebhookURL",
@@ -742,6 +979,7 @@ local CONFIG_KEYS = {
     "StoreRetryDelay",
     "SkipFullFruit",
     "FullStorageAction",
+    "AutoTeam",
     "AutoStayOnFind",
     "AutoTeleport",
     "SoundAlert",
@@ -957,6 +1195,10 @@ function Utils.SanitizeConfig(Config)
         Config.BrowserMaxTries = math.max(1, math.min(5, math.floor(Config.BrowserMaxTries)))
     end
 
+    if Config.AutoTeam ~= "Off" and Config.AutoTeam ~= "Marines" and Config.AutoTeam ~= "Pirates" then
+        Config.AutoTeam = "Off"
+    end
+
     if type(Config.LargeUI) ~= "boolean" then
         Config.LargeUI = true
     end
@@ -1034,7 +1276,7 @@ function Utils.LoadConfig(Config, fileName)
         needsUpgradeSave = true
         print("[DeltaBlox] Upgraded hopper config -> v2.6.1 (zero-429 default + fast hop).")
     end
-    if loaded and loadedVersion < CONFIG_SCHEMA_VERSION then
+    if loaded and loadedVersion < 28 then
         -- One-time upgrade to v2.6.2 (anti-773 defaults + __ServerBrowser filters + LargeUI)
         Config.UseHybridHop = true
         Config.PreferServerBrowser = true
@@ -1050,9 +1292,18 @@ function Utils.LoadConfig(Config, fileName)
         if type(Config.LargeUI) ~= "boolean" then
             Config.LargeUI = true
         end
-        Config.ConfigVersion = CONFIG_SCHEMA_VERSION
+        Config.ConfigVersion = 28
         needsUpgradeSave = true
         print("[DeltaBlox] Upgraded hopper config -> v2.6.2 (anti-773 + ServerBrowser + LargeUI).")
+    end
+    if loaded and loadedVersion < CONFIG_SCHEMA_VERSION then
+        -- One-time upgrade to v2.6.3 (AutoTeam dropdown for Full AFK)
+        if Config.AutoTeam ~= "Off" and Config.AutoTeam ~= "Marines" and Config.AutoTeam ~= "Pirates" then
+            Config.AutoTeam = "Off"
+        end
+        Config.ConfigVersion = CONFIG_SCHEMA_VERSION
+        needsUpgradeSave = true
+        print("[DeltaBlox] Upgraded config -> v2.6.3 (AutoTeam dropdown).")
     end
 
     Utils.SanitizeConfig(Config)
