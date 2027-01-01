@@ -1,5 +1,5 @@
 --[[
-    Blox Fruits Utils - Mobile / Delta Optimized (v2.5 Patched)
+    Blox Fruits Utils - Mobile / Delta Optimized (v2.6.2 Patched)
     Handles HTTP requests, clipboard, multitouch-safe dragging, notifications,
     audio, formatting helpers, viewport helper, and safe read-only CommF_ lookup.
 ]]
@@ -694,7 +694,7 @@ end
 -- CONFIG PERSISTENCE (DeltaBloxFruits/DeltaBlox_Config.json)
 -- ==========================================
 local DEFAULT_CONFIG_SNAPSHOT = nil
-local CONFIG_SCHEMA_VERSION = 26
+local CONFIG_SCHEMA_VERSION = 28
 local CONFIG_KEYS = {
     "ConfigVersion",
     "WebhookURL",
@@ -723,8 +723,15 @@ local CONFIG_KEYS = {
     "RestrictedTTLSeconds",
     "FallbackRandomTeleport",
     "DirectRandomHop",
+    "UseGamesApiFallback",
     "UseHybridHop",
     "PreferServerBrowser",
+    "HopMode",
+    "HopRegion",
+    "BrowserCacheTTLSeconds",
+    "BrowserListCooldownSeconds",
+    "BrowserTpWaitSeconds",
+    "BrowserMaxTries",
     "BrowserMaxPagesPerFetch",
     "BrowserTotalPages",
     "BrowserCooldownSeconds",
@@ -740,6 +747,7 @@ local CONFIG_KEYS = {
     "SoundAlert",
     "NotifyInGame",
     "AlertCooldownSeconds",
+    "LargeUI",
 }
 
 local function isFiniteNumber(v)
@@ -831,6 +839,10 @@ function Utils.SanitizeConfig(Config)
         Config.DirectRandomHop = false
     end
 
+    if type(Config.UseGamesApiFallback) ~= "boolean" then
+        Config.UseGamesApiFallback = false
+    end
+
     if type(Config.UseHybridHop) ~= "boolean" then
         Config.UseHybridHop = true
     end
@@ -840,7 +852,7 @@ function Utils.SanitizeConfig(Config)
     end
 
     if not isFiniteNumber(Config.BrowserMaxPagesPerFetch) then
-        Config.BrowserMaxPagesPerFetch = 6
+        Config.BrowserMaxPagesPerFetch = 3
     else
         Config.BrowserMaxPagesPerFetch = math.max(1, math.min(20, math.floor(Config.BrowserMaxPagesPerFetch)))
     end
@@ -858,13 +870,13 @@ function Utils.SanitizeConfig(Config)
     end
 
     if not isFiniteNumber(Config.FastScanDelay) or Config.FastScanDelay < 0 then
-        Config.FastScanDelay = 1.0
+        Config.FastScanDelay = 0.8
     else
         Config.FastScanDelay = math.min(10, Config.FastScanDelay)
     end
 
     if not isFiniteNumber(Config.EmptyServerHopDelay) or Config.EmptyServerHopDelay < 0 then
-        Config.EmptyServerHopDelay = 0.15
+        Config.EmptyServerHopDelay = 0.1
     else
         Config.EmptyServerHopDelay = math.min(30, Config.EmptyServerHopDelay)
     end
@@ -911,6 +923,42 @@ function Utils.SanitizeConfig(Config)
 
     if not isFiniteNumber(Config.AlertCooldownSeconds) or Config.AlertCooldownSeconds < 0 then
         Config.AlertCooldownSeconds = 120
+    end
+
+    if Config.HopMode ~= "Random" and Config.HopMode ~= "LowPop" and Config.HopMode ~= "LowBounty" then
+        Config.HopMode = "Random"
+    end
+
+    if Config.HopRegion ~= "All" and Config.HopRegion ~= "SG" and Config.HopRegion ~= "Asia" then
+        Config.HopRegion = "All"
+    end
+
+    if not isFiniteNumber(Config.BrowserCacheTTLSeconds) then
+        Config.BrowserCacheTTLSeconds = 120
+    else
+        Config.BrowserCacheTTLSeconds = math.max(30, math.min(600, math.floor(Config.BrowserCacheTTLSeconds)))
+    end
+
+    if not isFiniteNumber(Config.BrowserListCooldownSeconds) then
+        Config.BrowserListCooldownSeconds = 5
+    else
+        Config.BrowserListCooldownSeconds = math.max(2, math.min(30, math.floor(Config.BrowserListCooldownSeconds)))
+    end
+
+    if not isFiniteNumber(Config.BrowserTpWaitSeconds) then
+        Config.BrowserTpWaitSeconds = 8
+    else
+        Config.BrowserTpWaitSeconds = math.max(4, math.min(20, math.floor(Config.BrowserTpWaitSeconds)))
+    end
+
+    if not isFiniteNumber(Config.BrowserMaxTries) then
+        Config.BrowserMaxTries = 3
+    else
+        Config.BrowserMaxTries = math.max(1, math.min(5, math.floor(Config.BrowserMaxTries)))
+    end
+
+    if type(Config.LargeUI) ~= "boolean" then
+        Config.LargeUI = true
     end
 
     return Config
@@ -961,20 +1009,50 @@ function Utils.LoadConfig(Config, fileName)
         needsUpgradeSave = true
         print("[DeltaBlox] Upgraded hopper config -> v2.5 (anti-429 + random fallback).")
     end
-    if loaded and loadedVersion < CONFIG_SCHEMA_VERSION then
+    if loaded and loadedVersion < 26 then
         -- One-time upgrade to v2.6 (hybrid __ServerBrowser + fast empty-server hop + skip full fruit)
         if type(Config.UseHybridHop) ~= "boolean" then Config.UseHybridHop = true end
         if type(Config.PreferServerBrowser) ~= "boolean" then Config.PreferServerBrowser = true end
-        if not isFiniteNumber(Config.FastScanDelay) then Config.FastScanDelay = 1.0 end
-        if not isFiniteNumber(Config.EmptyServerHopDelay) then Config.EmptyServerHopDelay = 0.15 end
+        if not isFiniteNumber(Config.FastScanDelay) then Config.FastScanDelay = 0.8 end
+        if not isFiniteNumber(Config.EmptyServerHopDelay) then Config.EmptyServerHopDelay = 0.1 end
         if type(Config.AutoStoreFruit) ~= "boolean" then Config.AutoStoreFruit = true end
         if type(Config.SkipFullFruit) ~= "boolean" then Config.SkipFullFruit = true end
         if Config.FullStorageAction ~= "Hop" and Config.FullStorageAction ~= "Stop" then
             Config.FullStorageAction = "Hop"
         end
-        Config.ConfigVersion = CONFIG_SCHEMA_VERSION
+        Config.ConfigVersion = 26
         needsUpgradeSave = true
         print("[DeltaBlox] Upgraded hopper config -> v2.6 (hybrid + fast empty hop + skip full fruit).")
+    end
+    if loaded and loadedVersion < 27 then
+        -- One-time upgrade to v2.6.1 (0% HTTP 429 default + faster lock/scan/hop timings)
+        Config.UseGamesApiFallback = false
+        Config.BrowserMaxPagesPerFetch = math.min(tonumber(Config.BrowserMaxPagesPerFetch) or 3, 3)
+        Config.FastScanDelay = math.min(tonumber(Config.FastScanDelay) or 0.8, 0.8)
+        Config.EmptyServerHopDelay = math.min(tonumber(Config.EmptyServerHopDelay) or 0.1, 0.1)
+        Config.ConfigVersion = 27
+        needsUpgradeSave = true
+        print("[DeltaBlox] Upgraded hopper config -> v2.6.1 (zero-429 default + fast hop).")
+    end
+    if loaded and loadedVersion < CONFIG_SCHEMA_VERSION then
+        -- One-time upgrade to v2.6.2 (anti-773 defaults + __ServerBrowser filters + LargeUI)
+        Config.UseHybridHop = true
+        Config.PreferServerBrowser = true
+        Config.FallbackRandomTeleport = false
+        Config.DirectRandomHop = false
+        Config.UseGamesApiFallback = false
+        if Config.HopMode ~= "Random" and Config.HopMode ~= "LowPop" and Config.HopMode ~= "LowBounty" then
+            Config.HopMode = "Random"
+        end
+        if Config.HopRegion ~= "All" and Config.HopRegion ~= "SG" and Config.HopRegion ~= "Asia" then
+            Config.HopRegion = "All"
+        end
+        if type(Config.LargeUI) ~= "boolean" then
+            Config.LargeUI = true
+        end
+        Config.ConfigVersion = CONFIG_SCHEMA_VERSION
+        needsUpgradeSave = true
+        print("[DeltaBlox] Upgraded hopper config -> v2.6.2 (anti-773 + ServerBrowser + LargeUI).")
     end
 
     Utils.SanitizeConfig(Config)
