@@ -1,5 +1,5 @@
 --[[
-    Blox Fruits Server Hopper Module (v2.6.2 Verified __ServerBrowser + Anti-773)
+    Blox Fruits Server Hopper Module (v2.6.3 AutoTeam + Verified __ServerBrowser + Anti-773)
     - Fixes stuck HTTP 429 loops on Delta Mobile / shared Wi-Fi / ISP CGNAT IPs:
       1. Persistent DeltaBlox_HopCache.json v2 (saves visited, Error 773 restricted
          blacklist, remaining serverPool, and active HTTP 429 cooldown across hops).
@@ -1276,6 +1276,21 @@ function Hop.StartAutoHop(placeId, Config, Utils, scanCallback, onStopCallback)
         while isHoppingActive do
             if isFirstScan then
                 isFirstScan = false
+                if Config.AutoTeam == "Marines" or Config.AutoTeam == "Pirates" then
+                    if Utils and Utils.EnsureTeamSelected and Utils.NeedsTeamSelection and Utils.NeedsTeamSelection() then
+                        setStatus("Auto pick team: " .. tostring(Config.AutoTeam) .. "...", "info")
+                        local okTeam, teamReason = Utils.EnsureTeamSelected(Config, 14, function()
+                            return not isHoppingActive
+                        end)
+                        if not isHoppingActive then break end
+                        if okTeam and type(teamReason) == "string" and teamReason:sub(1, 9) == "selected:" then
+                            setStatus("Tim dipilih: " .. tostring(Config.AutoTeam), "ok")
+                            notify(Utils, "auto_team", "Auto Team ✅", "Tim dipilih: " .. tostring(Config.AutoTeam), 3)
+                        elseif not okTeam and teamReason ~= "disabled" and teamReason ~= "cancelled" then
+                            setStatus("Auto team timeout (" .. tostring(teamReason) .. ")", "warn")
+                        end
+                    end
+                end
                 local settle = tonumber(Config.FastScanDelay)
                 if settle == nil then settle = 0.8 end
                 if settle > 0 then

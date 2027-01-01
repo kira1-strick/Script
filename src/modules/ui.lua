@@ -1,8 +1,8 @@
 --[[
-    Blox Fruits UI Module - Redz Hub Style (Delta Mobile v2.6.2 Upgraded)
+    Blox Fruits UI Module - Redz Hub Style (Delta Mobile v2.6.3 Upgraded)
     - Enlarged mobile-first layout: Large 540x352 (default) <-> Compact 448x298 toggle
     - Animated sliding pill toggles (entire row tappable for thumbs)
-    - Segmented toggle bars (Hop Mode, Region, Player Cap, Fruit Filter, Full Storage, API Sort)
+    - Segmented toggle bars + Expandable dropdown (Auto Pick Team: Off / Marines / Pirates)
     - Live __ServerBrowser telemetry card + Refresh Pool + Hop/Stop button
     - Floating 56x56 button with live AutoHop indicator dot
     - Full connection tracking & clean Destroy() (0 ghost listeners on re-execute)
@@ -317,7 +317,7 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
     Title.Position = UDim2.new(0, 28, 0, 0)
     Title.BackgroundTransparency = 1
     Title.Font = Enum.Font.GothamBold
-    Title.Text = "REDZ STYLE • BLOX FRUITS v2.6.2"
+    Title.Text = "REDZ STYLE • BLOX FRUITS v2.6.3"
     Title.TextColor3 = C_TEXT
     Title.TextSize = 13
     Title.TextTruncate = Enum.TextTruncate.AtEnd
@@ -710,6 +710,207 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
         return container, paint
     end
 
+    local function createDropdown(parentPage, titleText, options, initialVal, onSelect)
+        local CLOSED_H = 58
+        local OPT_H = 30
+        local OPT_GAP = 4
+        local listH = (#options * OPT_H) + (math.max(0, #options - 1) * OPT_GAP)
+        local OPEN_H = CLOSED_H + listH + 8
+
+        local container = Instance.new("Frame")
+        container.LayoutOrder = nextOrder(parentPage)
+        container.Size = UDim2.new(1, 0, 0, CLOSED_H)
+        container.BackgroundColor3 = C_CARD
+        container.BorderSizePixel = 0
+        container.ClipsDescendants = true
+        container.Parent = parentPage
+        Instance.new("UICorner", container).CornerRadius = UDim.new(0, 8)
+        local cardStroke = addStroke(container, C_STROKE, 1)
+
+        local lbl = Instance.new("TextLabel")
+        lbl.Size = UDim2.new(1, -20, 0, 16)
+        lbl.Position = UDim2.new(0, 10, 0, 5)
+        lbl.BackgroundTransparency = 1
+        lbl.Font = Enum.Font.GothamMedium
+        lbl.Text = titleText
+        lbl.TextColor3 = C_TEXT_MUTED
+        lbl.TextSize = 10
+        lbl.TextXAlignment = Enum.TextXAlignment.Left
+        lbl.Parent = container
+
+        local headerBtn = Instance.new("TextButton")
+        headerBtn.Size = UDim2.new(1, -16, 0, 30)
+        headerBtn.Position = UDim2.new(0, 8, 0, 22)
+        headerBtn.BackgroundColor3 = C_CARD_DARK
+        headerBtn.BorderSizePixel = 0
+        headerBtn.AutoButtonColor = false
+        headerBtn.Text = ""
+        headerBtn.Parent = container
+        Instance.new("UICorner", headerBtn).CornerRadius = UDim.new(0, 6)
+        local headerStroke = addStroke(headerBtn, C_STROKE, 1)
+
+        local dot = Instance.new("Frame")
+        dot.Size = UDim2.new(0, 8, 0, 8)
+        dot.Position = UDim2.new(0, 10, 0.5, -4)
+        dot.BackgroundColor3 = C_GRAY
+        dot.BorderSizePixel = 0
+        dot.Parent = headerBtn
+        Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
+
+        local selectedLbl = Instance.new("TextLabel")
+        selectedLbl.Size = UDim2.new(1, -50, 1, 0)
+        selectedLbl.Position = UDim2.new(0, 24, 0, 0)
+        selectedLbl.BackgroundTransparency = 1
+        selectedLbl.Font = Enum.Font.GothamBold
+        selectedLbl.Text = ""
+        selectedLbl.TextColor3 = C_TEXT
+        selectedLbl.TextSize = 11
+        selectedLbl.TextTruncate = Enum.TextTruncate.AtEnd
+        selectedLbl.TextXAlignment = Enum.TextXAlignment.Left
+        selectedLbl.Parent = headerBtn
+
+        local arrowLbl = Instance.new("TextLabel")
+        arrowLbl.Size = UDim2.new(0, 22, 1, 0)
+        arrowLbl.Position = UDim2.new(1, -26, 0, 0)
+        arrowLbl.BackgroundTransparency = 1
+        arrowLbl.Font = Enum.Font.GothamBold
+        arrowLbl.Text = "▾"
+        arrowLbl.TextColor3 = C_TEXT_MUTED
+        arrowLbl.TextSize = 12
+        arrowLbl.Parent = headerBtn
+
+        local listFrame = Instance.new("Frame")
+        listFrame.Size = UDim2.new(1, -16, 0, listH)
+        listFrame.Position = UDim2.new(0, 8, 0, 56)
+        listFrame.BackgroundTransparency = 1
+        listFrame.Visible = false
+        listFrame.Parent = container
+
+        local listLayout = Instance.new("UIListLayout")
+        listLayout.SortOrder = Enum.SortOrder.LayoutOrder
+        listLayout.Padding = UDim.new(0, OPT_GAP)
+        listLayout.Parent = listFrame
+
+        local optRows = {}
+        local optByVal = {}
+        local isOpen = false
+        local openToken = 0
+        local currentVal = initialVal
+
+        local function setOpen(openState, instant)
+            isOpen = (openState == true)
+            openToken = openToken + 1
+            local myToken = openToken
+            arrowLbl.Text = isOpen and "▴" or "▾"
+            headerStroke.Color = isOpen and C_ACCENT or C_STROKE
+            cardStroke.Color = isOpen and Color3.fromRGB(72, 78, 102) or C_STROKE
+
+            local targetSize = UDim2.new(1, 0, 0, isOpen and OPEN_H or CLOSED_H)
+            if isOpen then
+                listFrame.Visible = true
+            end
+            if instant then
+                container.Size = targetSize
+                if not isOpen then
+                    listFrame.Visible = false
+                end
+            else
+                local ok = pcall(function()
+                    local ti = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+                    TweenService:Create(container, ti, { Size = targetSize }):Play()
+                end)
+                if not ok then
+                    container.Size = targetSize
+                    if not isOpen then
+                        listFrame.Visible = false
+                    end
+                elseif not isOpen then
+                    task.delay(0.17, function()
+                        if myToken == openToken and not isOpen and listFrame.Parent then
+                            listFrame.Visible = false
+                        end
+                    end)
+                end
+            end
+        end
+
+        local function paint(activeVal, forceClose)
+            local chosen = optByVal[activeVal] or options[1]
+            if not chosen then return end
+            currentVal = chosen.value
+            selectedLbl.Text = chosen.label
+            dot.BackgroundColor3 = chosen.color or C_GRAY
+
+            for _, opt in ipairs(options) do
+                local row = optRows[opt.value]
+                if row then
+                    local active = (opt.value == currentVal)
+                    row.btn.BackgroundColor3 = active and (opt.color or C_ACCENT) or Color3.fromRGB(30, 33, 45)
+                    row.lbl.TextColor3 = active and Color3.fromRGB(255, 255, 255) or C_TEXT_MUTED
+                    row.lbl.Font = active and Enum.Font.GothamBold or Enum.Font.GothamMedium
+                    row.check.Text = active and "✓" or ""
+                    row.stroke.Color = active and Color3.fromRGB(255, 255, 255) or C_STROKE
+                    row.stroke.Transparency = active and 0.72 or 0.35
+                end
+            end
+
+            if forceClose and isOpen then
+                setOpen(false, false)
+            end
+        end
+
+        for i, opt in ipairs(options) do
+            optByVal[opt.value] = opt
+            local b = Instance.new("TextButton")
+            b.LayoutOrder = i
+            b.Size = UDim2.new(1, 0, 0, OPT_H)
+            b.BackgroundColor3 = Color3.fromRGB(30, 33, 45)
+            b.BorderSizePixel = 0
+            b.AutoButtonColor = false
+            b.Text = ""
+            b.Parent = listFrame
+            Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+            local st = addStroke(b, C_STROKE, 1)
+
+            local optLbl = Instance.new("TextLabel")
+            optLbl.Size = UDim2.new(1, -34, 1, 0)
+            optLbl.Position = UDim2.new(0, 10, 0, 0)
+            optLbl.BackgroundTransparency = 1
+            optLbl.Font = Enum.Font.GothamMedium
+            optLbl.Text = opt.label
+            optLbl.TextColor3 = C_TEXT_MUTED
+            optLbl.TextSize = 11
+            optLbl.TextTruncate = Enum.TextTruncate.AtEnd
+            optLbl.TextXAlignment = Enum.TextXAlignment.Left
+            optLbl.Parent = b
+
+            local checkLbl = Instance.new("TextLabel")
+            checkLbl.Size = UDim2.new(0, 20, 1, 0)
+            checkLbl.Position = UDim2.new(1, -24, 0, 0)
+            checkLbl.BackgroundTransparency = 1
+            checkLbl.Font = Enum.Font.GothamBold
+            checkLbl.Text = ""
+            checkLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+            checkLbl.TextSize = 12
+            checkLbl.Parent = b
+
+            optRows[opt.value] = { btn = b, lbl = optLbl, check = checkLbl, stroke = st }
+
+            trackConn(b.MouseButton1Click:Connect(function()
+                paint(opt.value, true)
+                if onSelect then onSelect(opt.value) end
+            end))
+        end
+
+        trackConn(headerBtn.MouseButton1Click:Connect(function()
+            setOpen(not isOpen, false)
+        end))
+
+        paint(initialVal, false)
+        setOpen(false, true)
+        return container, paint
+    end
+
     local function createButton(parentPage, text, color, callback, height)
         local btn = Instance.new("TextButton")
         btn.LayoutOrder = nextOrder(parentPage)
@@ -993,6 +1194,34 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
     local _, setAutoTpToggleUI = createToggle(tabHopper, "⚡ Auto Teleport to Spawned Fruit", nil, Config.AutoTeleport, function(val)
         Config.AutoTeleport = val
         saveConfig()
+    end)
+
+    local _, setAutoTeamDropdown = createDropdown(tabHopper, "Auto Pick Team (Full AFK)", {
+        { label = "Off (Manual)", value = "Off", color = C_GRAY },
+        { label = "🛡️ Marines", value = "Marines", color = Color3.fromRGB(41, 128, 185) },
+        { label = "🏴‍☠️ Pirates", value = "Pirates", color = Color3.fromRGB(192, 57, 43) },
+    }, Config.AutoTeam or "Off", function(val)
+        Config.AutoTeam = val
+        saveConfig()
+        if val == "Off" then
+            Utils.Notify("Auto Team", "Dimatikan (pilih tim manual).", 2)
+        elseif Utils.NeedsTeamSelection and Utils.NeedsTeamSelection() then
+            Utils.Notify("Auto Team", "Memilih tim " .. val .. "...", 2)
+            task.spawn(function()
+                local ok, reason = Utils.EnsureTeamSelected(Config, 14, function()
+                    return not ScreenGui.Parent
+                end)
+                if ScreenGui.Parent then
+                    if ok and type(reason) == "string" and reason:sub(1, 9) == "selected:" then
+                        Utils.Notify("Auto Team ✅", "Tim dipilih: " .. val, 3)
+                    elseif not ok and reason ~= "disabled" and reason ~= "cancelled" then
+                        Utils.Notify("Auto Team", "Belum bisa pilih otomatis (" .. tostring(reason) .. ").", 3)
+                    end
+                end
+            end)
+        else
+            Utils.Notify("Auto Team", "Diset ke " .. val .. " (aktif saat hop/join berikutnya).", 3)
+        end
     end)
 
     local _, setAutoStoreToggleUI = createToggle(tabHopper, "🎒 Auto Store Picked Fruit", "CommF_ StoreFruit (max 2x retry)", Config.AutoStoreFruit ~= false, function(val)
@@ -1303,6 +1532,7 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
         setHopToggleUI(Config.AutoHop)
         setStayToggleUI(Config.AutoStayOnFind)
         setAutoTpToggleUI(Config.AutoTeleport)
+        setAutoTeamDropdown(Config.AutoTeam or "Off", true)
         setAutoStoreToggleUI(Config.AutoStoreFruit ~= false)
         setSkipFullToggleUI(Config.SkipFullFruit ~= false)
         setFullActionSeg((Config.FullStorageAction == "Stop") and "Stop" or "Hop")
@@ -1329,7 +1559,7 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
         applyFruitFilterMode(Config, currentMode)
         setFruitSeg(currentMode)
         applyWindowSize(Config.LargeUI ~= false, false, false)
-        updateTelemetry("Config di-reset ke default v2.6.2", "ok")
+        updateTelemetry("Config di-reset ke default v2.6.3", "ok")
         Utils.Notify("Config Reset", "Pengaturan default dikembalikan.", 3)
     end
 
@@ -1389,6 +1619,7 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
             setHopToggleUI(v)
             FloatStatusDot.BackgroundColor3 = v and C_GREEN or C_GRAY
         end,
+        SetAutoTeamUI = function(v) setAutoTeamDropdown(v or "Off", true) end,
         SetWebhookToggleUI = setWebhookToggleUI,
         ParentContainer = parent,
         DragControllers = dragControllers,
@@ -1410,6 +1641,17 @@ function UI.Create(Config, Constants, Utils, Detector, Hop, Notifier, onUnload)
         if ScreenGui then
             pcall(function() ScreenGui:Destroy() end)
         end
+    end
+
+    if (Config.AutoTeam == "Marines" or Config.AutoTeam == "Pirates") and Utils and Utils.EnsureTeamSelected then
+        task.spawn(function()
+            local ok, reason = Utils.EnsureTeamSelected(Config, 14, function()
+                return not ScreenGui.Parent
+            end)
+            if ScreenGui.Parent and ok and type(reason) == "string" and reason:sub(1, 9) == "selected:" then
+                Utils.Notify("Auto Team ✅", "Tim otomatis dipilih: " .. tostring(Config.AutoTeam), 3)
+            end
+        end)
     end
 
     return uiInstance
@@ -1692,6 +1934,15 @@ function UI.HandleScanResults(scanResult, Config, Constants, Utils, Notifier)
     local allHandled = (#fruits > 0)
     local storedCount = 0
     local skippedCount = 0
+
+    if Config.AutoTeleport and #fruits > 0 and Utils and Utils.NeedsTeamSelection and Utils.NeedsTeamSelection() then
+        if Config.AutoTeam == "Marines" or Config.AutoTeam == "Pirates" then
+            local okTeam, teamReason = Utils.EnsureTeamSelected(Config, 12)
+            if okTeam and type(teamReason) == "string" and teamReason:sub(1, 9) == "selected:" and Utils.Notify then
+                Utils.Notify("Auto Team ✅", "Tim dipilih sebelum TP: " .. tostring(Config.AutoTeam), 3)
+            end
+        end
+    end
 
     for _, fruit in ipairs(fruits) do
         local fKey = normalizeFruitKey(fruit.OriginalName or fruit.Name or (fruit.Instance and fruit.Instance.Name))
